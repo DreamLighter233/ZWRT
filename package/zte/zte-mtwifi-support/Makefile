@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zte-mtwifi-support
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_MAINTAINER:=ZWRT Project <dev@zwrt.local>
 PKG_LICENSE:=GPL-2.0-only
@@ -15,7 +15,7 @@ define Package/zte-mtwifi-support
   SECTION:=utils
   CATEGORY:=Utilities
   DEPENDS:=@TARGET_zte +zlib
-  DEFAULT:=y if TARGET_zte
+  DEFAULT:=y if PACKAGE_kmod-mt7915e
   TITLE:=Read-only MT7916 WLAN caldata extractor & mt76/mtwifi staging for ZTE ONUs
 endef
 

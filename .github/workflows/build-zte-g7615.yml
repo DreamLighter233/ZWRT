@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       wifi:
-        description: "MT7916 Wi-Fi 驱动（mt76=开源 / mtwifi=MTK 闭源 / none=不带 Wi-Fi）"
+        description: "MT7916 Wi-Fi 驱动（mtwifi=MTK 闭源且可在 Linux 7.3 编译 / none=不带 Wi-Fi / mt76=开源，7.3 下会编不过）"
         type: choice
         options:
-          - mt76
           - mtwifi
           - none
-        default: mt76
+          - mt76
+        # 默认 mtwifi：提交 3e0250767b 起改用内核自带 cfg80211，避开了 backports mac80211 6.18.55 在 Linux 7.3 上的不兼容。
+        default: mtwifi
 
 permissions:
   contents: read
@@ -29,7 +30,7 @@ jobs:
       TARGET_BOARD: zte
       TARGET_SUBTARGET: zx279133
       TARGET_DEVICE: zte_g7615
-      WIFI: ${{ inputs.wifi || 'mt76' }}
+      WIFI: ${{ inputs.wifi || 'mtwifi' }}
 
     steps:
       - name: Checkout
@@ -46,23 +47,17 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          # 必需依赖（缺失即失败）
+          # 必需依赖（按 README 编译指南清单；缺失即失败）
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils bzip2 cpio diffutils findutils flex gawk \
-            gettext git grep gzip libncurses-dev libssl-dev libelf-dev \
-            make patch perl python3 python3-dev python3-setuptools python3-pip \
-            python3-ply python3-docutils python3-pyelftools \
-            rsync subversion unzip util-linux wget xz-utils zstd zlib1g-dev \
-            file swig time bc ccache curl ca-certificates \
-            device-tree-compiler squashfs-tools \
-            autoconf automake autopoint libtool pkgconf \
-            libglib2.0-dev libltdl-dev libgmp3-dev libmpc-dev libmpfr-dev \
-            libyaml-dev libreadline-dev libpython3-dev \
-            ninja-build cmake scons re2c gperf intltool help2man \
-            antlr3 asciidoc xmlto xxd nano lrzsz mkisofs
-          # 可选依赖（部分镜像源缺失时忽略，不影响常规固件编译）
-          sudo apt-get install -y --no-install-recommends \
-            ecj fastjar upx-ucl p7zip-full haveged || true
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools \
+            subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -72,6 +67,42 @@ jobs:
           restore-keys: |
             zwrt-g7615-ccache-
 
+      - name: Resolve Linux 7.3 kernel version & hash
+        id: kinfo
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          txt = Path("target/linux/generic/kernel-7.3").read_text(encoding="utf-8")
+          ver_m = re.search(r"LINUX_VERSION-7\.3\s*=\s*(\.\d+)", txt)
+          assert ver_m, "Cannot parse LINUX_VERSION-7.3"
+          kver = f"7.3{ver_m.group(1)}"
+          hash_m = re.search(rf"LINUX_KERNEL_HASH-{re.escape(kver)}\s*=\s*([0-9a-fA-F]{{64}})", txt)
+          assert hash_m, f"Cannot parse LINUX_KERNEL_HASH-{kver}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"kver={kver}\n")
+              fh.write(f"khash={hash_m.group(1).lower()}\n")
+          print(f"Resolved Linux {kver} (sha256={hash_m.group(1).lower()})")
+          PY
+
+      - name: Cache Linux kernel tarball
+        uses: actions/cache@v4
+        with:
+          path: dl/linux-${{ steps.kinfo.outputs.kver }}.tar.xz
+          key: linux-tarball-${{ steps.kinfo.outputs.kver }}-${{ steps.kinfo.outputs.khash }}
+
+      - name: Download & verify Linux kernel tarball
+        env:
+          KVER: ${{ steps.kinfo.outputs.kver }}
+          KHASH: ${{ steps.kinfo.outputs.khash }}
+        run: |
+          mkdir -p dl
+          TARBALL="dl/linux-${KVER}.tar.xz"
+          if [ ! -f "$TARBALL" ]; then
+            wget -q --tries=5 -O "$TARBALL" "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${KVER}.tar.xz"
+          fi
+          echo "${KHASH}  ${TARBALL}" | sha256sum -c -
+
       - name: Update and install feeds
         run: |
           ./scripts/feeds update -a
@@ -79,24 +110,15 @@ jobs:
 
       - name: Generate .config for ${{ env.TARGET_DEVICE }}
         run: |
+          # 标准 3 行单板配置（与 CI gate zwrt-ci-gate.yml 校验方式一致），Wi-Fi 包按输入追加
           cat > .config <<EOF
           CONFIG_TARGET_${TARGET_BOARD}=y
           CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}=y
           CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}_DEVICE_${TARGET_DEVICE}=y
-          CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_CCACHE=y
           EOF
 
-          # MT7916 Wi-Fi：mt76 与 mtwifi 互斥，按输入二选一（或 none）
           case "$WIFI" in
-            mt76)
-              cat >> .config <<'EOF'
-          CONFIG_PACKAGE_kmod-mt7915e=y
-          CONFIG_PACKAGE_kmod-mt7916-firmware=y
-          CONFIG_PACKAGE_wpad-openssl=y
-          CONFIG_PACKAGE_zte-mtwifi-support=y
-          EOF
-              ;;
             mtwifi)
               cat >> .config <<'EOF'
           CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y
@@ -106,11 +128,26 @@ jobs:
             none)
               echo "Wi-Fi disabled"
               ;;
+            mt76)
+              echo "::warning::mt76 依赖 backports mac80211 6.18.55，该版本不含 Linux 7.3 兼容补丁，预计在 mac80211 编译阶段失败（net_device.ieee80211_ptr / wireless_nlevent_flush）"
+              cat >> .config <<'EOF'
+          CONFIG_PACKAGE_kmod-mt7915e=y
+          CONFIG_PACKAGE_kmod-mt7916-firmware=y
+          CONFIG_PACKAGE_wpad-openssl=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+              ;;
           esac
 
           make defconfig
+          # 校验：机型符号、PON ONU 核心包、独立 initramfs 都必须生效（与 CI gate 断言一致）
           grep -q "^CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}_DEVICE_${TARGET_DEVICE}=y" .config
-          grep -E '^CONFIG_TARGET_(zte|ROOTFS_INITRAMFS)|^CONFIG_PACKAGE_(kmod-mt7915e|kmod-zte-mt7916-mtwifi|wpad-openssl|zte-mtwifi-support)=y' .config
+          grep -q "^CONFIG_PACKAGE_kmod-zte-npu-pon=y" .config
+          grep -q "^CONFIG_PACKAGE_kmod-zte-direct-ge=y" .config
+          grep -q "^CONFIG_PACKAGE_zte-pon-tools=y" .config
+          grep -q "^CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y" .config
+          echo "=== 关键配置回显 ==="
+          grep -E '^CONFIG_TARGET_(zte|ROOTFS_INITRAMFS_SEPARATE)|^CONFIG_PACKAGE_(kmod-zte-mt7916-mtwifi|kmod-mt7915e|zte-mtwifi-support|wpad-openssl|kmod-zte-npu-pon|kmod-zte-direct-ge)=y' .config
 
       - name: Download sources
         run: make -j"$(nproc)" download
@@ -124,15 +161,15 @@ jobs:
         if: success()
         run: |
           mkdir -p firmware
+          # G7615 的 IMAGES 为空，只产出 initramfs FIT 镜像（KERNEL_SUFFIX=.itb），无 sysupgrade.bin
           find "bin/targets/${TARGET_BOARD}/${TARGET_SUBTARGET}" -maxdepth 1 -type f \
-            \( -name '*.bin' -o -name '*.itb' -o -name '*.manifest' -o -name '*.json' \
-               -o -name '*.buildinfo' -o -name 'sha256sums' -o -name '*.ubi' \) \
+            \( -name '*.itb' -o -name '*.bin' -o -name '*.manifest' -o -name '*.json' \
+               -o -name '*.buildinfo' -o -name 'sha256sums' \) \
             -exec cp {} firmware/ \;
           cp .config firmware/config.full
+          echo "=== 产物清单 ==="
           ls -lh firmware
-          # zte_g7615 当前 IMAGES 为空，只产出 initramfs 内存引导镜像，
-          # 没有 sysupgrade.bin（webuboot 分区方案未定，README 标注测试机型）
-          if [ -z "$(ls firmware/ | grep -v config.full)" ]; then
+          if [ -z "$(ls firmware/ | grep -v '^config\.full$')" ]; then
             echo "::warning::未检出任何固件产物，请查看 build.log"
           fi
 

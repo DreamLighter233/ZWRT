@@ -1,0 +1,157 @@
+name: Build ZWRT Firmware (ZTE G7615)
+
+on:
+  workflow_dispatch:
+    inputs:
+      wifi:
+        description: "MT7916 Wi-Fi 驱动（mt76=开源 / mtwifi=MTK 闭源 / none=不带 Wi-Fi）"
+        type: choice
+        options:
+          - mt76
+          - mtwifi
+          - none
+        default: mt76
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zwrt-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build zte_g7615
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    env:
+      TARGET_BOARD: zte
+      TARGET_SUBTARGET: zx279133
+      TARGET_DEVICE: zte_g7615
+      WIFI: ${{ inputs.wifi || 'mt76' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/lib/android /opt/hostedtoolcache/CodeQL \
+            /usr/local/graalvm /usr/local/.ghcup || true
+          sudo docker image prune -a -f || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          # 必需依赖（缺失即失败）
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils bzip2 cpio diffutils findutils flex gawk \
+            gettext git grep gzip libncurses-dev libssl-dev libelf-dev \
+            make patch perl python3 python3-dev python3-setuptools python3-pip \
+            python3-ply python3-docutils python3-pyelftools \
+            rsync subversion unzip util-linux wget xz-utils zstd zlib1g-dev \
+            file swig time bc ccache curl ca-certificates \
+            device-tree-compiler squashfs-tools \
+            autoconf automake autopoint libtool pkgconf \
+            libglib2.0-dev libltdl-dev libgmp3-dev libmpc-dev libmpfr-dev \
+            libyaml-dev libreadline-dev libpython3-dev \
+            ninja-build cmake scons re2c gperf intltool help2man \
+            antlr3 asciidoc xmlto xxd nano lrzsz mkisofs
+          # 可选依赖（部分镜像源缺失时忽略，不影响常规固件编译）
+          sudo apt-get install -y --no-install-recommends \
+            ecj fastjar upx-ucl p7zip-full haveged || true
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: zwrt-g7615-ccache-${{ github.run_id }}
+          restore-keys: |
+            zwrt-g7615-ccache-
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Generate .config for ${{ env.TARGET_DEVICE }}
+        run: |
+          cat > .config <<EOF
+          CONFIG_TARGET_${TARGET_BOARD}=y
+          CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}=y
+          CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}_DEVICE_${TARGET_DEVICE}=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_CCACHE=y
+          EOF
+
+          # MT7916 Wi-Fi：mt76 与 mtwifi 互斥，按输入二选一（或 none）
+          case "$WIFI" in
+            mt76)
+              cat >> .config <<'EOF'
+          CONFIG_PACKAGE_kmod-mt7915e=y
+          CONFIG_PACKAGE_kmod-mt7916-firmware=y
+          CONFIG_PACKAGE_wpad-openssl=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+              ;;
+            mtwifi)
+              cat >> .config <<'EOF'
+          CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+              ;;
+            none)
+              echo "Wi-Fi disabled"
+              ;;
+          esac
+
+          make defconfig
+          grep -q "^CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}_DEVICE_${TARGET_DEVICE}=y" .config
+          grep -E '^CONFIG_TARGET_(zte|ROOTFS_INITRAMFS)|^CONFIG_PACKAGE_(kmod-mt7915e|kmod-zte-mt7916-mtwifi|wpad-openssl|zte-mtwifi-support)=y' .config
+
+      - name: Download sources
+        run: make -j"$(nproc)" download
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+
+      - name: Collect firmware images
+        if: success()
+        run: |
+          mkdir -p firmware
+          find "bin/targets/${TARGET_BOARD}/${TARGET_SUBTARGET}" -maxdepth 1 -type f \
+            \( -name '*.bin' -o -name '*.itb' -o -name '*.manifest' -o -name '*.json' \
+               -o -name '*.buildinfo' -o -name 'sha256sums' -o -name '*.ubi' \) \
+            -exec cp {} firmware/ \;
+          cp .config firmware/config.full
+          ls -lh firmware
+          # zte_g7615 当前 IMAGES 为空，只产出 initramfs 内存引导镜像，
+          # 没有 sysupgrade.bin（webuboot 分区方案未定，README 标注测试机型）
+          if [ -z "$(ls firmware/ | grep -v config.full)" ]; then
+            echo "::warning::未检出任何固件产物，请查看 build.log"
+          fi
+
+      - name: Upload firmware
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ env.TARGET_DEVICE }}
+          path: firmware/
+          retention-days: 7
+
+      - name: Compress build log
+        if: failure()
+        run: gzip -f build.log || true
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ env.TARGET_DEVICE }}-build-log
+          path: build.log.gz
+          retention-days: 7

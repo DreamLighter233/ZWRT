@@ -329,7 +329,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +#endif /* _UAPI_LINUX_ZTE_PON_H */
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-pon.c
-@@ -0,0 +1,9047 @@
+@@ -0,0 +1,9074 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 Native Optical PON Driver (npu-pon.ko, ABI v2.0)
@@ -428,6 +428,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +	void __iomem *pon_base;
 +	void __iomem *pon_serdes_base;
 +	void __iomem *pon_serdes_pll_base;
++	void __iomem *uni_serdes_base;
 +	void __iomem *topcrm_base;
 +	void __iomem *pinctrl_base;
 +	bool is_zx279132;
@@ -3501,15 +3502,16 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +{
 +	const u32 *profile;
 +	u32 cfg0, cfg1, val, mac_mode, saved_mux, saved_cfg0;
++	u32 uni_save[49];
 +	u8 prev_mode = pon->pon_mode;
 +	bool was_init = pon->pon_initialized;
 +	bool runtime_reinit = was_init || pon->init_attempts > 0;
 +	bool from_epon = zx279133_pon_mode_is_epon(prev_mode);
 +	bool keep_profile;
++	bool uni_active = false;
 +	bool factory_gpon = pon->has_gpon_serdes_a0 && mode == ZTE_PON_MODE_GPON;
 +	unsigned int attempt, i;
 +	int ret = 0;
-+
 +	switch (mode) {
 +	case ZTE_PON_MODE_EPON:
 +		profile = zx279133_pon_epon_profile;
@@ -3598,6 +3600,18 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +	}
 +	WRITE_ONCE(pon->pon_initialized, false);
 +	zx279133_pon_apply_irq_mask(pon);
++	/*
++	 * On ZX279133 the LAN1 2.5G link rides the Uni SerDes at 0x16100000,
++	 * which shares the TOPCRM PON PLL/reset fields touched below. Save its
++	 * mode profile while it is enabled so a runtime apply/reinit can be
++	 * replayed afterwards instead of leaving LAN dead until a power cycle.
++	 */
++	if (pon->uni_serdes_base && !pon->is_zx279132 &&
++	    (readl(pon->uni_serdes_base + 0x54) & BIT(0))) {
++		uni_active = true;
++		for (i = 0; i < ARRAY_SIZE(uni_save); i++)
++			uni_save[i] = readl(pon->uni_serdes_base + i * 4);
++	}
 +	zx279133_pon_clk_enable(pon, !pon->defer_tx_until_configured &&
 +				!runtime_reinit);
 +	if (runtime_reinit && prev_mode != mode) {
@@ -3987,6 +4001,16 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +
 +	zx279133_np_set_pon_mode(pon->eth, mode);
 +	zx279133_pon_epon_usch_quiesce(pon, false);
++	/*
++	 * Replay the Uni SerDes profile captured above: re-initialising the
++	 * PON SerDes/PLL must not leave the LAN1 2.5G link unusable.
++	 */
++	if (uni_active) {
++		for (i = 0; i < ARRAY_SIZE(uni_save); i++)
++			writel(uni_save[i], pon->uni_serdes_base + i * 4);
++		writel(readl(pon->uni_serdes_base + 0x54) | BIT(0),
++		       pon->uni_serdes_base + 0x54);
++	}
 +	zx279133_pon_reset_activation(pon);
 +	if (zx279133_pon_mode_is_epon(mode)) {
 +		zx279133_pon_epon_snapshot_stall(pon, mode);
@@ -9105,6 +9129,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +
 +	pon->topcrm_base = devm_ioremap(dev, 0x10e10000, 0x1000);
 +	pon->pon_serdes_base = devm_ioremap(dev, 0x16000000, 0x10000);
++	pon->uni_serdes_base = devm_ioremap(dev, 0x16100000, 0x10000);
 +	pon->pon_base = devm_ioremap(dev, 0x17000000, 0x300000);
 +	pon->pinctrl_base = devm_ioremap(dev, 0x10e20000, 0x100);
 +	if (!pon->topcrm_base || !pon->pon_serdes_base || !pon->pon_base ||

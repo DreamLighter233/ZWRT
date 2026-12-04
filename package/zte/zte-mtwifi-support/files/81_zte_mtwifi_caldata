@@ -205,4 +205,23 @@ EOF
 	fi
 }
 
-boot_hook_add preinit_main zte_mtwifi_stage_caldata
+# Preinit runs before kmodloader loads mt_wifi from /etc/modules.d, so this is
+# the right place to stage caldata.  However, on this target /dev is not a
+# devtmpfs during early preinit: the /dev/mtd* device nodes are only created
+# later (by the time init.d runs), so the first extraction attempt can fail
+# with "no wlan mtd" because open("/dev/mtdN") returns ENOENT even though
+# /proc/mtd and /sys/class/mtd already advertise the "wlan" partition.
+# mt_wifi reads /etc/wireless/l1profile.dat once at module init and never
+# re-reads it, so a late (init.d) staging is too late.  Poll here until the
+# caldata is staged (or a generous cap) so mt_wifi always finds it.
+zte_mtwifi_stage_caldata_preinit() {
+	local n=0
+	while [ $n -lt 120 ]; do
+		zte_mtwifi_stage_caldata
+		[ -s /etc/wireless/l1profile.dat ] && return 0
+		sleep 0.25
+		n=$((n + 1))
+	done
+}
+
+boot_hook_add preinit_main zte_mtwifi_stage_caldata_preinit

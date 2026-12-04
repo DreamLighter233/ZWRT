@@ -122,6 +122,27 @@ define Device/zte_g7615
 endef
 TARGET_DEVICES += zte_g7615
 
+# CMDC HX5-FM1Pro (vid=155/0x9b), ZX279132, 512 MiB DDR, 256 MiB SPI-NAND.
+# OEM U-Boot 2016.01-rc3 with SecBoot boots <kernel>#conf@132SG, so the kernel
+# must be a 64-bit FIT. Hardware closely matches G7615 (RTL8226B 2.5G PHY on
+# MDIO0 PHY1, MT7916, XG-PON BOSA on i2c0). The first 23 MiB (U-Boot, cal,
+# usercfg, middle) stay untouched; ZWRT uses a 16 MiB raw FIT at 0x1700000 and
+# a 216 MiB UBI at 0x2700000, repurposing the OEM kernel2/osgi/plugin areas.
+# Keep sysupgrade disabled until the partition layout is verified on hardware.
+define Device/cmdc_hx5-fm1pro
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := CMDC
+  DEVICE_MODEL := HX5-FM1Pro
+  DEVICE_DTS := zx279132-cmdc-hx5-fm1pro
+  DEVICE_DTS_CONFIG := conf@132SG
+  KERNEL_INITRAMFS = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
+  KERNEL = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+  KERNEL_SIZE := 16384k
+  IMAGES :=
+  SUPPORTED_DEVICES += cmdc,hx5-fm1pro
+endef
+TARGET_DEVICES += cmdc_hx5-fm1pro
+
 # ZTE G7615AV5 - ZX279133 (vid=104), 512 MiB DDR3, 256 MiB SPI-NAND.
 # Vendor backup proves an RTL8226B-class 2.5G PHY at MDIO0 PHY1 and a
 # GN28L95 XG-PON BOSA, i.e. closer to F7005MV3 than to the SG350H design.

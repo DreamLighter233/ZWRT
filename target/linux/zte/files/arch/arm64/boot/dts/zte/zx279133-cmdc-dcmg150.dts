@@ -14,10 +14,17 @@
  *          fourth ZX279051 at MDIO0 0xa. This is an inference from the
  *          MDIO scan (0xa is the only address left unused by lan2..lan4);
  *          the 2.5G link itself has not been exercised yet.
- *  - The SPI-NAND controller does not probe with the inherited G7615AV5
- *          settings ("spi-nand: unknown raw ID"), so the flash layout is
- *          unknown. &spifc stays disabled here and the device profile
- *          ships an initramfs image only.
+ *  - Storage: 256 MiB SLC parallel NAND on the Denali controller
+ *          (nand@01000000), Toshiba TC58BVG1S3HTA00, 2 KiB pages, 128 KiB
+ *          erase blocks, ECC 4-bit/512B. The stock U-Boot has no "sf"
+ *          command at all, so there is no SPI flash on this board and
+ *          &spifc must stay disabled.
+ *  - The OEM NAND layout below is taken verbatim from the stock
+ *          bootloader ("mtd list"): the "wlan" partition @0x05800000
+ *          (4 MiB) holds the MT7916 calibration data that
+ *          zte-mtwifi-support extracts for /etc/wireless/l1profile.dat.
+ *          Without &nand probing there is no MTD, hence no caldata and no
+ *          working Wi-Fi.
  *  - PON BOSA model and TX power-down GPIO are unverified on this board,
  *          so the default zx279133-xgpon-onu.dtsi pon_port (no txp-gpios,
  *          laser left enabled) is kept instead of guessing a GPIO.
@@ -75,6 +82,121 @@
 
 	port@3 {
 		label = "lan4";
+	};
+};
+
+/*
+ * OEM NAND layout, copied from the stock bootloader's "mtd list". Every
+ * partition is read-only here: this profile RAM-boots an initramfs and does
+ * not write flash yet. "wlan" (4 MiB @0x05800000) carries the MT7916
+ * calibration data.
+ */
+&nand {
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;
+		/* Let Denali auto-match the 4-bit/512B strapping. */
+		nand-ecc-step-size = <512>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "kernel0";
+				reg = <0x00200000 0x02000000>;
+				read-only;
+			};
+
+			partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+				read-only;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+				read-only;
+			};
+
+			/* TAGH0201 factory tags: base MAC, SN, hardware version. */
+			partition@4800000 {
+				label = "parameter tags";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			partition@4c00000 {
+				label = "usercfg";
+				reg = <0x04c00000 0x00800000>;
+				read-only;
+			};
+
+			partition@5400000 {
+				label = "middleware";
+				reg = <0x05400000 0x00400000>;
+				read-only;
+			};
+
+			/* MT7916 caldata for zte-mtwifi-support. */
+			partition@5800000 {
+				label = "wlan";
+				reg = <0x05800000 0x00400000>;
+				read-only;
+			};
+
+			partition@5c00000 {
+				label = "phoneapp0";
+				reg = <0x05c00000 0x00200000>;
+				read-only;
+			};
+
+			partition@5e00000 {
+				label = "phoneapp1";
+				reg = <0x05e00000 0x00200000>;
+				read-only;
+			};
+
+			partition@6000000 {
+				label = "osgi0";
+				reg = <0x06000000 0x02d00000>;
+				read-only;
+			};
+
+			partition@8d00000 {
+				label = "osgi1";
+				reg = <0x08d00000 0x02d00000>;
+				read-only;
+			};
+
+			partition@ba00000 {
+				label = "plugin_data";
+				reg = <0x0ba00000 0x02b00000>;
+				read-only;
+			};
+
+			partition@e500000 {
+				label = "security_plugin";
+				reg = <0x0e500000 0x01000000>;
+				read-only;
+			};
+
+			/* JFFS2 BOSA calibration batch. */
+			partition@f500000 {
+				label = "GN25L95_datas";
+				reg = <0x0f500000 0x00100000>;
+				read-only;
+			};
+		};
 	};
 };
 

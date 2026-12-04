@@ -1511,9 +1511,18 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +	mutex_init(&w->lock);
 +
 +	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-+	w->base = devm_ioremap_resource(dev, res);
-+	if (IS_ERR(w->base))
-+		return PTR_ERR(w->base);
++	if (!res)
++		return -EINVAL;
++	/*
++	 * WOE is a sub-block of the NPPT 16 MiB register window
++	 * (0x19000000-0x19ffffff). Use plain devm_ioremap() instead of
++	 * devm_ioremap_resource(): an exclusive request_mem_region() here races
++	 * with zx279133-eth and makes whichever driver probes second fail with
++	 * -EBUSY. Plain ioremap aliases the window and keeps both functional.
++	 */
++	w->base = devm_ioremap(dev, res->start, resource_size(res));
++	if (!w->base)
++		return -ENOMEM;
 +	w->reg_phys = res->start;
 +	w->reg_size = resource_size(res);
 +	if (w->reg_size < ZTE_WOE_MAX_PORTS * ZTE_WOE_PORT_REG_STRIDE)

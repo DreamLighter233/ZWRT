@@ -1,0 +1,194 @@
+name: Build ZWRT Firmware (CMDC HX5-FM1Pro)
+
+on:
+  workflow_dispatch:
+    inputs:
+      wifi:
+        description: "MT7916 Wi-Fi 驱动（mtwifi=MTK 闭源且可在 Linux 7.3 编译 / none=不带 Wi-Fi / mt76=开源，7.3 下会编不过）"
+        type: choice
+        options:
+          - mtwifi
+          - none
+          - mt76
+        # 默认 mtwifi：提交 3e0250767b 起改用内核自带 cfg80211，避开了 backports mac80211 6.18.55 在 Linux 7.3 上的不兼容。
+        default: mtwifi
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zwrt-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build cmdc_hx5-fm1pro
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    env:
+      TARGET_BOARD: zte
+      TARGET_SUBTARGET: zx279133
+      TARGET_DEVICE: cmdc_hx5-fm1pro
+      WIFI: ${{ inputs.wifi || 'mtwifi' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/lib/android /opt/hostedtoolcache/CodeQL \
+            /usr/local/graalvm /usr/local/.ghcup || true
+          sudo docker image prune -a -f || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          # 必需依赖（按 README 编译指南清单；缺失即失败）
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools \
+            subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: zwrt-hx5-fm1pro-ccache-${{ github.run_id }}
+          restore-keys: |
+            zwrt-hx5-fm1pro-ccache-
+
+      - name: Resolve Linux 7.3 kernel version & hash
+        id: kinfo
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          txt = Path("target/linux/generic/kernel-7.3").read_text(encoding="utf-8")
+          ver_m = re.search(r"LINUX_VERSION-7\.3\s*=\s*(\.\d+)", txt)
+          assert ver_m, "Cannot parse LINUX_VERSION-7.3"
+          kver = f"7.3{ver_m.group(1)}"
+          hash_m = re.search(rf"LINUX_KERNEL_HASH-{re.escape(kver)}\s*=\s*([0-9a-fA-F]{{64}})", txt)
+          assert hash_m, f"Cannot parse LINUX_KERNEL_HASH-{kver}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"kver={kver}\n")
+              fh.write(f"khash={hash_m.group(1).lower()}\n")
+          print(f"Resolved Linux {kver} (sha256={hash_m.group(1).lower()})")
+          PY
+
+      - name: Cache Linux kernel tarball
+        uses: actions/cache@v4
+        with:
+          path: dl/linux-${{ steps.kinfo.outputs.kver }}.tar.xz
+          key: linux-tarball-${{ steps.kinfo.outputs.kver }}-${{ steps.kinfo.outputs.khash }}
+
+      - name: Download & verify Linux kernel tarball
+        env:
+          KVER: ${{ steps.kinfo.outputs.kver }}
+          KHASH: ${{ steps.kinfo.outputs.khash }}
+        run: |
+          mkdir -p dl
+          TARBALL="dl/linux-${KVER}.tar.xz"
+          if [ ! -f "$TARBALL" ]; then
+            wget -q --tries=5 -O "$TARBALL" "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${KVER}.tar.xz"
+          fi
+          echo "${KHASH}  ${TARBALL}" | sha256sum -c -
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Generate .config for ${{ env.TARGET_DEVICE }}
+        run: |
+          # 标准 3 行单板配置（与 CI gate zwrt-ci-gate.yml 校验方式一致），Wi-Fi 包按输入追加
+          cat > .config <<EOF
+          CONFIG_TARGET_${TARGET_BOARD}=y
+          CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}=y
+          CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}_DEVICE_${TARGET_DEVICE}=y
+          CONFIG_CCACHE=y
+          EOF
+
+          case "$WIFI" in
+            mtwifi)
+              cat >> .config <<'EOF'
+          CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+              ;;
+            none)
+              echo "Wi-Fi disabled"
+              ;;
+            mt76)
+              echo "::warning::mt76 依赖 backports mac80211 6.18.55，该版本不含 Linux 7.3 兼容补丁，预计在 mac80211 编译阶段失败（net_device.ieee80211_ptr / wireless_nlevent_flush）"
+              cat >> .config <<'EOF'
+          CONFIG_PACKAGE_kmod-mt7915e=y
+          CONFIG_PACKAGE_kmod-mt7916-firmware=y
+          CONFIG_PACKAGE_wpad-openssl=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+              ;;
+          esac
+
+          make defconfig
+          # 校验：机型符号、PON ONU 核心包、独立 initramfs 都必须生效（与 CI gate 断言一致）
+          grep -q "^CONFIG_TARGET_${TARGET_BOARD}_${TARGET_SUBTARGET}_DEVICE_${TARGET_DEVICE}=y" .config
+          grep -q "^CONFIG_PACKAGE_kmod-zte-npu-pon=y" .config
+          grep -q "^CONFIG_PACKAGE_kmod-zte-direct-ge=y" .config
+          grep -q "^CONFIG_PACKAGE_zte-pon-tools=y" .config
+          grep -q "^CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y" .config
+          echo "=== 关键配置回显 ==="
+          grep -E '^CONFIG_TARGET_(zte|ROOTFS_INITRAMFS_SEPARATE)|^CONFIG_PACKAGE_(kmod-zte-mt7916-mtwifi|kmod-mt7915e|zte-mtwifi-support|wpad-openssl|kmod-zte-npu-pon|kmod-zte-direct-ge)=y' .config
+
+      - name: Download sources
+        run: make -j"$(nproc)" download
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+
+      - name: Collect firmware images
+        if: success()
+        run: |
+          mkdir -p firmware
+          # cmdc_hx5-fm1pro 的 IMAGES 为空，只产出 initramfs FIT 镜像（KERNEL_SUFFIX=.itb），无 sysupgrade.bin
+          find "bin/targets/${TARGET_BOARD}/${TARGET_SUBTARGET}" -maxdepth 1 -type f \
+            \( -name '*.itb' -o -name '*.bin' -o -name '*.manifest' -o -name '*.json' \
+               -o -name '*.buildinfo' -o -name 'sha256sums' \) \
+            -exec cp {} firmware/ \;
+          cp .config firmware/config.full
+          echo "=== 产物清单 ==="
+          ls -lh firmware
+          if [ -z "$(ls firmware/ | grep -v '^config\.full$')" ]; then
+            echo "::warning::未检出任何固件产物，请查看 build.log"
+          fi
+
+      - name: Upload firmware
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ env.TARGET_DEVICE }}
+          path: firmware/
+          retention-days: 7
+
+      - name: Compress build log
+        if: failure()
+        run: gzip -f build.log || true
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ env.TARGET_DEVICE }}-build-log
+          path: build.log.gz
+          retention-days: 7

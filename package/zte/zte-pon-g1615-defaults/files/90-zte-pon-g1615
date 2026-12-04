@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ZXHN G1615: GPON-only GN25L95 BOSA. The shared pon.config ships the XG-PON
+# family defaults (mode=xgpon / ge_ports=4), which cannot come up on this
+# board, and switching modes at runtime re-initialises the PON block and can
+# disturb the RTL8221B Uni SerDes. Force the board values before zte-pond
+# starts (init START=45) so the PON initialises in GPON mode from the start.
+
+[ -f /etc/config/pon ] || touch /etc/config/pon
+uci -q get pon.main >/dev/null 2>&1 || uci -q set pon.main=pon
+
+[ "$(uci -q get pon.main.mode)" = "gpon" ] || uci -q set pon.main.mode=gpon
+[ "$(uci -q get pon.main.ge_ports)" = "1" ] || uci -q set pon.main.ge_ports=1
+
+uci -q commit pon
+exit 0

@@ -11,11 +11,9 @@
 #  - GPON-only GN25L95 BOSA on SoC I2C1 pads (gpio0.9/0.10), TX power-down on
 #    gpio2.2. Calibration is loaded read-only from "parameter tags" / "usercfg"
 #    / "middle" by zte-pon-calibrate. pon.config defaults to xgpon / 4 GE UNI
-#    ports for the XG-PON family, so select the G1615 defaults once on first
-#    boot:
-#      uci set pon.main.mode=gpon
-#      uci set pon.main.ge_ports=1
-#      uci commit pon && zte-ponctl apply --reinit
+#    ports for the XG-PON family, so zte-pon-g1615-defaults forces the G1615
+#    values (mode=gpon, ge_ports=1) from /etc/uci-defaults before zte-pond
+#    starts; a runtime xgpon->gpon switch disturbs the Uni SerDes.
 #  - MediaTek MT7916 + MT7976 Wi-Fi 6: 0x30000 B 0x7916 caldata in the JFFS2
 #    "wlan" partition, extracted read-only by zte-mtwifi-support. The driver
 #    stays a build-time choice like the other ZWRT Wi-Fi boards; add ONE of:
@@ -32,6 +30,7 @@ define Device/zte_g1615
   DEVICE_MODEL := ZXHN G1615
   DEVICE_DTS := zx279133-zte-g1615
   KERNEL_SIZE := 16384k
+  DEVICE_PACKAGES += zte-pon-g1615-defaults
   SUPPORTED_DEVICES += zte,g1615 zte,zxhn-g1615
 endef
 TARGET_DEVICES += zte_g1615

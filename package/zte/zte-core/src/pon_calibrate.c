@@ -1114,6 +1114,7 @@ static const char *chip_name_from_sel(int chip_sel)
 {
 	switch (chip_sel) {
 	case 0: return "UX3360";
+	/* sel 1 covers both GN28L95 (XG-PON) and GN25L95 (GPON, e.g. G1615) */
 	case 1: return "GN28L95";
 	case 2: return "UX3361";
 	case 3: return "GN28L97";
@@ -1571,8 +1572,15 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		struct zte_pon_bin_calib_res bres;
 		memset(&bres, 0, sizeof(bres));
 		exit_rc = zte_ponctl_calibrate_bin_run(tgt.src_path, bus, force, &bres);
+		/*
+		 * bres.chip carries the A0h part number (e.g. GN25L95 on the
+		 * GPON-only G1615). Only fall back to the filename family when
+		 * the blob did not report one.
+		 */
 		const char *chip = bres.chip[0] ? bres.chip :
-				   (strstr(tgt.src_path, "95") ? "GN28L95" : "GN28L96");
+				   ((strstr(tgt.src_path, "25L95") ||
+				     strstr(tgt.src_path, "25l95")) ? "GN25L95" :
+				    (strstr(tgt.src_path, "96") ? "GN28L96" : "GN28L95"));
 		const char *st = (exit_rc != 0) ? "failed" :
 				 (bres.already_calibrated ? "already_calibrated" : "applied");
 		write_calib_state_file(st, chip, "bin",

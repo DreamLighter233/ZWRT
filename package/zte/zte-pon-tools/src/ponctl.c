@@ -2444,6 +2444,23 @@ static bool is_gn28l95_blob(const char *blob_path, const uint8_t blob[1024])
 	return false;
 }
 
+/*
+ * Report the part number the blob actually carries (A0h bytes 0x28..0x37)
+ * instead of assuming the GN28L95 family name: GN25L95 (GPON-only G1615)
+ * shares the same programming sequence but is a different module.
+ */
+static void bin_blob_chip_name(const uint8_t blob[1024], char out[17])
+{
+	size_t n = 16;
+
+	memcpy(out, &blob[0x28], 16);
+	out[16] = '\0';
+	while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\0'))
+		out[--n] = '\0';
+	if (!str_contains_ci(out, "L95"))
+		snprintf(out, 17, "GN28L95");
+}
+
 static unsigned int gn28l95_count_a2_writes(void)
 {
 	unsigned int n = 128U + 128U + 128U + 64U + 64U + 6U + 32U;
@@ -2589,6 +2606,9 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 	}
 
 	if (is_gn28l95_blob(blob_path, blob)) {
+		char chip_name[17];
+
+		bin_blob_chip_name(blob, chip_name);
 #ifdef __linux__
 		char i2c_dev[32];
 		int fd, ret = 0, r;
@@ -2643,14 +2663,14 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 				(void)gn28l96_select_page(fd, 0x02U, 5000U);
 				(void)i2c_reg_read(fd, 0x51U, 0x60U, a2_60, sizeof(a2_60));
 				close(fd);
-				fill_bin_calib_res(res_out, "GN28L95", true,
+				fill_bin_calib_res(res_out, chip_name, true,
 						   gn28l95_count_a2_writes(),
 						   apd_head, a2_60);
 				printf("calib_status=already_calibrated\ncalib_bus=%d\n"
-				       "calib_chip=GN28L95\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
+				       "calib_chip=%s\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
 				       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 				       "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
-				       bus, actual_crc, gn28l95_count_a2_writes(),
+				       bus, chip_name, actual_crc, gn28l95_count_a2_writes(),
 				       apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 				       a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
 				       a2_60[5], a2_60[6], a2_60[7], a2_60[8], a2_60[9]);
@@ -2801,31 +2821,31 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 
 		close(fd);
 		if (ret) {
-			fprintf(stderr, "zte-ponctl: GN28L95 binary I2C write failed: %s\n",
-				strerror(-ret));
+			fprintf(stderr, "zte-ponctl: %s binary I2C write failed: %s\n",
+				chip_name, strerror(-ret));
 			return 1;
 		}
 
-		fill_bin_calib_res(res_out, "GN28L95", false, wrote,
+		fill_bin_calib_res(res_out, chip_name, false, wrote,
 				   apd_head, a2_60);
-		printf("calib_status=applied\ncalib_bus=%d\ncalib_chip=GN28L95\n"
+		printf("calib_status=applied\ncalib_bus=%d\ncalib_chip=%s\n"
 		       "calib_a0_eeprom=%u\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
 		       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 		       "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
-		       bus, a0_present ? 1U : 0U, actual_crc, wrote,
+		       bus, chip_name, a0_present ? 1U : 0U, actual_crc, wrote,
 		       apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 		       a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
 		       a2_60[5], a2_60[6], a2_60[7], a2_60[8], a2_60[9]);
 		return 0;
 #else
 		(void)force;
-		fill_bin_calib_res(res_out, "GN28L95", false,
+		fill_bin_calib_res(res_out, chip_name, false,
 				   gn28l95_count_a2_writes(),
 				   &blob[0x3c0], NULL);
-		printf("calib_status=verified-host\ncalib_bus=%d\ncalib_chip=GN28L95\n"
+		printf("calib_status=verified-host\ncalib_bus=%d\ncalib_chip=%s\n"
 		       "calib_crc32=0x%08x\ncalib_bytes=%u\n"
 		       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n",
-		       bus, actual_crc, gn28l95_count_a2_writes(),
+		       bus, chip_name, actual_crc, gn28l95_count_a2_writes(),
 		       blob[0x3c0], blob[0x3c1], blob[0x3c2], blob[0x3c3]);
 		return 0;
 #endif

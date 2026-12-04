@@ -6,6 +6,7 @@ on:
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-cmdc-dcmg150.dts'
       - 'target/linux/zte/image/boards/community/cmdc_dcmg150.mk'
       - 'target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch'
+      - 'package/zte/zte-mtwifi-support/**'
       - '.github/workflows/build-cmdc-dcmg150.yml'
   workflow_dispatch:
     inputs:

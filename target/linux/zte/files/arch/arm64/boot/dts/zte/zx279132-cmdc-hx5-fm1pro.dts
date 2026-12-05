@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for CMDC HX5-FM1Pro (vid=155 / 0x9B, UNI V2.0.6P1N7)
+ *
+ * Derived from zx279132-zte-g7615.dts after inspecting the OEM firmware:
+ *  - SoC:      ZXIC ZX279132 (4x Cortex-A53 @ 1.1 GHz, EL3 SecBoot)
+ *  - Memory:   512 MiB DDR @ 0x80000000
+ *  - Flash:    256 MiB SPI-NAND (S35ML02G300WHI000), 128 KiB erase blocks
+ *  - Ethernet: RTL8226B 2.5GbE (C45, MDIO0 PHY1) + 3x internal 1GbE
+ *  - Wi-Fi:    MediaTek MT7916 on PCIe (WOE offload, 32 MiB reserved)
+ *  - Optical:  XG-PON BOSA on i2c0 (0x50)
+ *
+ * OEM partition layout (256 MiB):
+ *  0x0000000 3m u-boot      0x0300000 2m others
+ *  0x0500000 2m parameter   0x0700000 2m wlan
+ *  0x0900000 8m usercfg     0x1100000 6m middle
+ * ZWRT repartitions everything after the first 23 MiB:
+ *  0x1700000 16m kernel (raw 64-bit FIT, conf@132SG)
+ *  0x2700000 216m ubi    (ubi0:rootfs + ubi0:rootfs_data)
+ *  0xff00000 1m bbt_reserved
+ * The OEM kernel2/osgi/plugin_data areas are repurposed; back them up first.
+ *
+ * TODO: front-panel LEDs and keys are not populated yet. They must be read
+ * from the OEM device tree (gpio-leds / gpio-keys) before enabling, so that
+ * unknown GPIOs are never driven.
+ * TODO: txp-gpios / opsd-gpios are inherited from G7615 and need verification
+ * against the OEM device tree.
+ *
+ * Note on cpuidle: an idle-states block (CPU_SLEEP_0 / CLUSTER_SLEEP_0 with
+ * local-timer-stop) was briefly added here as a speculative "Plan B" while
+ * the real PCIe cold-boot hang was being diagnosed. It was confirmed to
+ * trigger a kernel Oops at cpuidle_enter_state+0x1a0 with CONFIG_ARM_PSCI_CPUIDLE
+ * — the swapper/0 thread calls psci_cpu_suspend(0x01010000) and corrupts
+ * in-kernel state. All sibling boards (G7615, G1615, F7005MV3, DCMG150,
+ * SG350H, ...) rely on CONFIG_ARM_ARCH_TIMER_EVTSTREAM + plain WFI idle.
+ * This DTS follows the same proven path — no idle-states node at all.
+ */
+/dts-v1/;
+
+#include "zx279132-xgpon-onu.dtsi"
+
+/ {
+	model = "CMDC HX5-FM1Pro";
+	compatible = "cmdc,hx5-fm1pro", "zte,zx279132";
+
+	reserved-memory {
+		/*
+		 * Keep se_ddr_reserved uniformly at 0x91000000 (inherited from
+		 * zx279132-xgpon-onu.dtsi) and carve out 32 MiB at 0x93000000
+		 * for Wi-Fi WOE offload (woe@19240000).
+		 */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+	};
+
+	soc {
+		/*
+		 * Hardware metadata for zte-pon-tools. vid 155 comes from the
+		 * OEM U-Boot environment ("product_vid = 155").
+		 */
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_id = <0x9b>;
+			board_info_name = "HX5-FM1", "UNI V2.0.6P1N7";
+			outerphy_desc_name = "", "phy_RTL8226", "";
+		};
+	};
+};
+
+&i2c0 {
+	status = "okay";
+};
+
+&usb2 {
+	status = "okay";
+};
+
+&mdio0 {
+	rtl8226b: ethernet-phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x1>;
+	};
+};
+
+&mdio1 {
+	status = "disabled";
+};
+
+&nppt {
+	label = "lan1";
+	phy-handle = <&rtl8226b>;
+};
+
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+&pon_port {
+	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+	opsd-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+};
+
+&spifc {
+	spi-max-frequency = <104000000>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		partitions-only;
+		spi-max-frequency = <104000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00300000>;
+				read-only;
+			};
+
+			partition@300000 {
+				label = "others";
+				reg = <0x00300000 0x00200000>;
+				read-only;
+			};
+
+			partition@500000 {
+				label = "parameter tags";
+				reg = <0x00500000 0x00200000>;
+				read-only;
+			};
+
+			partition@700000 {
+				label = "wlan";
+				reg = <0x00700000 0x00200000>;
+				read-only;
+			};
+
+			partition@900000 {
+				label = "usercfg";
+				reg = <0x00900000 0x00800000>;
+				read-only;
+			};
+
+			partition@1100000 {
+				label = "middle";
+				reg = <0x01100000 0x00600000>;
+				read-only;
+			};
+
+			partition@1700000 {
+				label = "kernel";
+				reg = <0x01700000 0x01000000>;
+			};
+
+			partition@2700000 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x02700000 0x0d800000>;
+			};
+
+			partition@ff00000 {
+				label = "bbt_reserved";
+				reg = <0x0ff00000 0x00100000>;
+				read-only;
+			};
+		};
+	};
+};
+
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&msi2 {
+	status = "okay";
+};
+
+&pcie2 {
+	status = "okay";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};

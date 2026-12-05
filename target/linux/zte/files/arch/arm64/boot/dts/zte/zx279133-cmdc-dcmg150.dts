@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for CMDC DCMG150 (China Mobile ZX279133 gateway,
+ * 1x 2.5G + 3x GE).
+ *
+ * Hardware facts verified on the actual unit over ttyAMA0 @ 115200:
+ *  - SoC:  ZX279133, dual Cortex-A53, 512 MiB DDR.
+ *  - MDIO0 scan: addresses 0xa/0xb/0xc/0xd all answer with C22 PHY ID
+ *          0000:84b9 (ZTE ZX279051); address 1 is empty, i.e. this board
+ *          does NOT carry the G7615AV5 RTL8226B/8221B.
+ *  - 1G:   lan2..lan4 use the internal ZX279051 PHYs at MDIO0
+ *          0xb/0xc/0xd (lan2 negotiates 1000Mbps/Full).
+ *  - 2.5G: XMAC0/XPCS0 runs 2500BASE-X and its PHY is expected to be the
+ *          fourth ZX279051 at MDIO0 0xa. This is an inference from the
+ *          MDIO scan (0xa is the only address left unused by lan2..lan4);
+ *          the 2.5G link itself has not been exercised yet.
+ *  - The SPI-NAND controller does not probe with the inherited G7615AV5
+ *          settings ("spi-nand: unknown raw ID"), so the flash layout is
+ *          unknown. &spifc stays disabled here and the device profile
+ *          ships an initramfs image only.
+ *  - PON BOSA model and TX power-down GPIO are unverified on this board,
+ *          so the default zx279133-xgpon-onu.dtsi pon_port (no txp-gpios,
+ *          laser left enabled) is kept instead of guessing a GPIO.
+ *
+ * Wi-Fi, PCIe and the Wi-Fi WOE window follow the G7615AV5 description;
+ * the WOE node is enabled because the base dual-band MT7916 design is
+ * shared, and it is harmless when no card is fitted.
+ */
+/dts-v1/;
+
+#include "zx279133-xgpon-onu.dtsi"
+
+/ {
+	model = "CMDC DCMG150";
+	compatible = "cmdc,dcmg150", "zte,zx279133";
+
+	reserved-memory {
+		/* 32 MiB Wi-Fi WOE offload window (woe@19200000). */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+
+		/* cmdline patch=9ff70000: EL3 Secure Monitor / PSCI resident
+		 * region (same carveout used by ZWRT's F7005MV3 board). */
+		secmon_reserved: buffer@9ff70000 {
+			reg = <0x0 0x9ff70000 0x0 0x00090000>;
+			no-map;
+		};
+	};
+};
+
+&mdio0 {
+	/* Internal ZX279051 2.5G PHY (C22 ID 0000:84b9) at address 0xa. */
+	zx279051_2g5: ethernet-phy@a {
+		compatible = "ethernet-phy-id0000.84b9";
+		reg = <0xa>;
+		max-speed = <2500>;
+	};
+};
+
+&nppt {
+	label = "lan1";
+	phy-handle = <&zx279051_2g5>;
+};
+
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};

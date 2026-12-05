@@ -5,7 +5,7 @@ on:
     paths:
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-cmdc-dcmg150.dts'
       - 'target/linux/zte/image/boards/community/cmdc_dcmg150.mk'
-      - 'target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch'
+      - 'target/linux/zte/patches-7.3/**'
       - 'package/zte/zte-mt7916-mtwifi/**'
       - 'package/zte/zte-mtwifi-support/**'
       - 'package/zte/luci-app-zte-mtwifi/**'

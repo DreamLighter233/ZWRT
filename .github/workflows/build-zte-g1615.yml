@@ -2,10 +2,14 @@ name: Build ZWRT Firmware (ZTE G1615)
 
 on:
   push:
+    branches:
+      - 'fix/bosa-gn25l95-model'
     paths:
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g1615.dts'
       - 'target/linux/zte/image/boards/community/zte_g1615.mk'
+      - 'target/linux/zte/patches-7.3/420-net-zx279133-pon.patch'
       - 'target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch'
+      - 'package/zte/zte-pon-g1615-defaults/**'
       - '.github/workflows/build-zte-g1615.yml'
   workflow_dispatch:
     inputs:

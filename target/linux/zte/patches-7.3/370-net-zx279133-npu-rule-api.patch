@@ -281,6 +281,10 @@ Subject: [PATCH] net: zte: add ZX279133 NPPT hardware rule, VLAN and multi-port/
 +
 +	if (!np)
 +		return false;
++	/* driver_lock is rw_semaphore (can sleep); must not be taken from atomic
++	 * context (NAPI poll softirq, hardirq). Callers in poll path check this. */
++	if (in_atomic())
++		return false;
 +	down_read(&np->driver_lock);
 +	if (np->ops)
 +		active = np->ops->active(np->client);

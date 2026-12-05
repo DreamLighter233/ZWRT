@@ -23,6 +23,9 @@ define Package/zte-pon-g1615-defaults/description
   family defaults (xgpon / 4 GE UNI ports).
 endef
 
+define Build/Compile
+endef
+
 define Package/zte-pon-g1615-defaults/install
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/90-zte-pon-g1615 $(1)/etc/uci-defaults/90-zte-pon-g1615

@@ -52,7 +52,7 @@ define Package/zte-mtwifi-support/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/zte-mtwifi-info $(1)/usr/sbin/zte-mtwifi-info
 	$(INSTALL_BIN) ./files/zte-mtwifi-dat $(1)/usr/sbin/zte-mtwifi-dat
 	$(INSTALL_DIR) $(1)/lib/preinit
-	$(INSTALL_DATA) ./files/81_zte_mtwifi_caldata $(1)/lib/preinit/81_zte_mtwifi_caldata
+	$(INSTALL_DATA) ./files/06_zte_mtwifi_caldata $(1)/lib/preinit/06_zte_mtwifi_caldata
 	$(INSTALL_DIR) $(1)/lib/netifd/wireless
 	$(INSTALL_BIN) ./files/mtwifi.netifd $(1)/lib/netifd/wireless/mtwifi.sh
 	$(INSTALL_DIR) $(1)/lib/wifi

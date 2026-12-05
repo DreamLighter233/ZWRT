@@ -4,9 +4,9 @@
 START=12
 
 start() {
-	if [ -r /lib/preinit/81_zte_mtwifi_caldata ]; then
+	if [ -r /lib/preinit/06_zte_mtwifi_caldata ]; then
 		boot_hook_add() { :; }
-		. /lib/preinit/81_zte_mtwifi_caldata
+		. /lib/preinit/06_zte_mtwifi_caldata
 		zte_mtwifi_stage_caldata
 		zte_mtwifi_tune_irq_affinity
 	fi

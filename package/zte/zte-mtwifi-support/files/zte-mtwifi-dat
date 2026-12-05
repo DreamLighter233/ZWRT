@@ -557,9 +557,9 @@ cmd_apply() {
 		flock -x 9 2>/dev/null || true
 
 		# Ensure EEPROM & l1profile.dat are staged
-		if [ ! -s /etc/wireless/l1profile.dat ] && [ -r /lib/preinit/81_zte_mtwifi_caldata ]; then
+		if [ ! -s /etc/wireless/l1profile.dat ] && [ -r /lib/preinit/06_zte_mtwifi_caldata ]; then
 			boot_hook_add() { :; }
-			. /lib/preinit/81_zte_mtwifi_caldata
+			. /lib/preinit/06_zte_mtwifi_caldata
 			zte_mtwifi_stage_caldata
 		fi
 
@@ -580,9 +580,9 @@ cmd_apply() {
 		apply_band_vifs "2g"
 		apply_band_vifs "5g"
 
-		if [ -r /lib/preinit/81_zte_mtwifi_caldata ]; then
+		if [ -r /lib/preinit/06_zte_mtwifi_caldata ]; then
 			boot_hook_add() { :; }
-			. /lib/preinit/81_zte_mtwifi_caldata
+			. /lib/preinit/06_zte_mtwifi_caldata
 			zte_mtwifi_tune_irq_affinity
 		fi
 

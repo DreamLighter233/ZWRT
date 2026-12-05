@@ -20,9 +20,9 @@ phy[0-9]*-ap[0-9]*|wlan[0-9]*)
 	;;
 esac
 
-if [ -r /lib/preinit/81_zte_mtwifi_caldata ]; then
+if [ -r /lib/preinit/06_zte_mtwifi_caldata ]; then
 	boot_hook_add() { :; }
-	. /lib/preinit/81_zte_mtwifi_caldata
+	. /lib/preinit/06_zte_mtwifi_caldata
 	zte_mtwifi_tune_irq_affinity
 fi
 
@@ -31,9 +31,9 @@ fi
 	trap 'rmdir /tmp/zte-mtwifi-fw4.lock 2>/dev/null' EXIT INT TERM
 	sleep 4
 	# Re-tune IRQ affinity after ifconfig ra0/rax0 up registers mt_wifi/WOE IRQs
-	if [ -r /lib/preinit/81_zte_mtwifi_caldata ]; then
+	if [ -r /lib/preinit/06_zte_mtwifi_caldata ]; then
 		boot_hook_add() { :; }
-		. /lib/preinit/81_zte_mtwifi_caldata
+		. /lib/preinit/06_zte_mtwifi_caldata
 		zte_mtwifi_tune_irq_affinity
 	fi
 	if [ "$need_fw4_reload" = "1" ] && [ -x /usr/sbin/zte-mtwifi-dat ]; then

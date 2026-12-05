@@ -7,6 +7,7 @@ on:
       - 'target/linux/zte/image/boards/community/cmdc_dcmg150.mk'
       - 'target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch'
       - 'package/zte/zte-mtwifi-support/**'
+      - 'package/zte/luci-app-zte-mtwifi/**'
       - '.github/workflows/build-cmdc-dcmg150.yml'
   workflow_dispatch:
     inputs:
@@ -130,6 +131,7 @@ jobs:
               cat >> .config <<'EOF'
           CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y
           CONFIG_PACKAGE_zte-mtwifi-support=y
+          CONFIG_PACKAGE_luci-app-zte-mtwifi=y
           EOF
               ;;
             none)
@@ -154,7 +156,7 @@ jobs:
           grep -q "^CONFIG_PACKAGE_zte-pon-tools=y" .config
           grep -q "^CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y" .config
           echo "=== 关键配置回显 ==="
-          grep -E '^CONFIG_TARGET_(zte|ROOTFS_INITRAMFS_SEPARATE)|^CONFIG_PACKAGE_(kmod-zte-mt7916-mtwifi|kmod-mt7915e|zte-mtwifi-support|wpad-openssl|kmod-zte-npu-pon|kmod-zte-direct-ge)=y' .config
+          grep -E '^CONFIG_TARGET_(zte|ROOTFS_INITRAMFS_SEPARATE)|^CONFIG_PACKAGE_(kmod-zte-mt7916-mtwifi|kmod-mt7915e|zte-mtwifi-support|luci-app-zte-mtwifi|wpad-openssl|kmod-zte-npu-pon|kmod-zte-direct-ge)=y' .config
 
       - name: Download sources
         run: make -j"$(nproc)" download

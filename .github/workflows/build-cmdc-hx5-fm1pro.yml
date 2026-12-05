@@ -1,23 +1,6 @@
 name: Build ZWRT Firmware (CMDC HX5-FM1Pro)
 
 on:
-  push:
-    branches:
-      - fix/hx5-pcie-v2
-    paths:
-      - 'target/linux/zte/**'
-      - 'target/linux/generic/**'
-      - '.github/workflows/build-cmdc-hx5-fm1pro.yml'
-      - 'feeds.conf.default'
-  push:
-    branches:
-      - fix/hx5-pcie-v2
-    paths:
-      - 'target/linux/zte/**'
-      - 'target/linux/generic/**'
-      - '.github/workflows/build-cmdc-hx5-fm1pro.yml'
-      - 'feeds.conf.default'
-
   workflow_dispatch:
     inputs:
       wifi:

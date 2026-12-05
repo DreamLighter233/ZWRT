@@ -8,10 +8,13 @@
 #  - 1G:   3x internal ZX279051 PHYs 0xb/0xc/0xd @ MDIO0 -> SMAC1..3.
 #  - Same MT7916 / PON BOSA / PCIe / USB wiring as ZTE G7615AV5.
 #
-# Flash: the SPI-NAND controller does not probe with the inherited G7615AV5
-# settings on this unit ("spi-nand: unknown raw ID"), so the partition map is
-# unverified. Keep sysupgrade disabled and RAM-boot the initramfs .itb until
-# the layout has been dumped on hardware.
+# Flash: 256 MiB SLC parallel NAND on the Denali controller (nand@01000000),
+# Toshiba TC58BVG1S3HTA00, 2 KiB page / 128 KiB erase / ECC 4-bit per 512 B.
+# The stock U-Boot exposes no "sf" command, so this board has no SPI flash and
+# &spifc stays disabled. The OEM 15-partition layout (dumped with "mtd list")
+# is described read-only in the DTS; the "wlan" partition @0x05800000 holds the
+# MT7916 calibration data consumed by zte-mtwifi-support. sysupgrade is still
+# disabled: this profile ships an initramfs .itb for RAM boot only.
 
 define Device/cmdc_dcmg150
   $(Device/zte-xgpon-onu-nand-ubi)

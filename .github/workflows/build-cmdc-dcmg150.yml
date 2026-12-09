@@ -1,0 +1,105 @@
+name: Build CMDC DCMG150 (mtwifi initramfs + sysupgrade)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'dcmg150-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-cmdc-dcmg150-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ZX279133 / cmdc_dcmg150 - mtwifi
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure standard 3-line target
+        run: |
+          # Standard ImmortalWrt configuration documented in README.md and
+          # enforced by zwrt-ci-gate.yml: target + subtarget + device only.
+          # make defconfig expands DEVICE_PACKAGES from cmdc_dcmg150.mk, which
+          # already selects the MTK closed-source mtwifi stack, its LuCI app
+          # and i18n. CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE comes from the
+          # shared PON ONU profile and produces the official initramfs.itb.
+          # No *.defconfig is committed (ZWRT CI gate forbids them).
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_cmdc_dcmg150=y
+          EOF
+          make defconfig
+
+          echo "=== verify defconfig expansion ==="
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_cmdc_dcmg150=y$' .config
+          grep -q '^CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y$' .config
+          grep -q '^CONFIG_PACKAGE_zte-mtwifi-support=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-zte-mtwifi=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-i18n-zte-mtwifi-zh-cn=y$' .config
+          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y$' .config
+          # mtwifi and the open-source mt76 driver are mutually exclusive
+          ! grep -q '^CONFIG_PACKAGE_kmod-mt7915e=y$' .config
+          echo "configuration OK"
+
+      - name: Download source packages
+        run: make download -j$(nproc)
+
+      - name: Build firmware
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Verify official images
+        run: |
+          echo "=== build artifacts ==="
+          ls -lh bin/targets/zte/zx279133/
+          itb=$(ls bin/targets/zte/zx279133/*dcmg150*initramfs.itb)
+          sys=$(ls bin/targets/zte/zx279133/*dcmg150*squashfs-sysupgrade.bin)
+          echo "INITRAMFS_IMAGE=$itb"
+          echo "SYSUPGRADE_IMAGE=$sys"
+          test -s "$itb"
+          test -s "$sys"
+
+      - name: Upload initramfs.itb
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmdc-dcmg150-mtwifi-initramfs
+          path: bin/targets/zte/zx279133/*dcmg150*initramfs.itb
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload sysupgrade.bin
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmdc-dcmg150-mtwifi-sysupgrade
+          path: bin/targets/zte/zx279133/*dcmg150*squashfs-sysupgrade.bin
+          if-no-files-found: error
+          retention-days: 90

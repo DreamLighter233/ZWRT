@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for CMDC DCMG150 (ZXIC ZX279133)
+ *
+ * Hardware blocks, by source board (all verified against DCMG150 U-Boot):
+ *  - 2.5G follows CMDC HX5-9saLite / Skyworth SK-D840N: a Realtek RTL8226 /
+ *    RTL8221B clause-45 PHY at MDIO1 PHY5, linked directly to XMAC0/XPCS0
+ *    2500BASE-X. No ZX279201A companion switch and no SSP0; the G7615AV5
+ *    image cannot bring up the port because its 2.5G path is a companion
+ *    switch on SSP0 plus a PHY at MDIO0 address 1, neither of which exists
+ *    on this board. U-Boot prints "The initial value of mdio_8226_id is 1"
+ *    (MDIO1 in the vendor BSP; rlt8226b.ko .data+0x4 = 0x05 selects PHY5).
+ *  - SoC Combo PON, 3x 1G internal GE PHYs, 16-bit serial shift-register
+ *    front-panel LEDs, MT7916 DBDC Wi-Fi 6 and the 32 MiB WOE carveout
+ *    follow ZTE G7615AV5 (both are GPON/XGPON combo + Wi-Fi 6 designs).
+ *  - Flash controller and partition map are DCMG150-specific (supplied by
+ *    the board owner): 256 MiB parallel Denali NAND, Toshiba TC58BVG1S3HTA00,
+ *    128 KiB eraseblock / 2 KiB page / 64 B OOB, ECC step 512.
+ *
+ * Flash: 256 MiB parallel Denali NAND (boot-mode 1, &nand), stock OEM map:
+ *   0x00000000-0x00200000  boot               2 MiB
+ *   0x00200000-0x02200000  kernel0           32 MiB
+ *   0x02200000-0x04200000  kernel1           32 MiB
+ *   0x04200000-0x04800000  others             6 MiB
+ *   0x04800000-0x04c00000  parameter tags     4 MiB
+ *   0x04c00000-0x05400000  usercfg            8 MiB
+ *   0x05400000-0x05800000  middleware         4 MiB
+ *   0x05800000-0x05c00000  wlan               4 MiB
+ *   0x05c00000-0x05e00000  phoneapp0          2 MiB
+ *   0x05e00000-0x06000000  phoneapp1          2 MiB
+ *   0x06000000-0x08d00000  osgi0             45 MiB
+ *   0x08d00000-0x0ba00000  osgi1             45 MiB
+ *   0x0ba00000-0x0e500000  plugin_data       43 MiB
+ *   0x0e500000-0x0f500000  security_plugin   16 MiB
+ *   0x0f500000-0x0f600000  GN25L95_datas      1 MiB
+ *   0x0f600000-0x10000000  (unlisted)        10 MiB
+ * The OEM "whole" entry is the full-chip alias, not a usable MTD partition.
+ *
+ * ZWRT layout (stock zxboot-compatible, same family as SG350H/HX5-9saLite):
+ *  - kernel1 @ 0x02200000 (32 MiB): zxboot 0x99999999 pure-FIT slot,
+ *    rootfs_size=0, written by zte-onu-kernel-slot;
+ *  - ubiconcat0 @ 0x00200000 (32 MiB, reclaimed OEM kernel0);
+ *  - ubiconcat1 @ 0x04c00000 (153 MiB, usercfg..plugin_data);
+ *  - concatenated "ubi" = 185 MiB (0xb900000), linux,ubi hosting
+ *    ubi0:rootfs + ubi0:rootfs_data via sysupgrade-tar;
+ *  - boot/others/parameter tags/security_plugin/GN25L95_datas kept read-only;
+ *  - the trailing 10 MiB above 0x0f600000 is left untouched.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/input/input.h>
+
+#include "zx279133-xgpon-onu.dtsi"
+
+/ {
+	model = "CMDC DCMG150";
+	compatible = "cmdc,dcmg150", "zte,zx279133";
+
+	reserved-memory {
+		/* 32 MiB WOE offload window @ 0x93000000, inherited from G7615AV5. */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+
+		/* EL3 Secure Monitor / PSCI resident region. */
+		secmon_reserved: buffer@9ff70000 {
+			reg = <0x0 0x9ff70000 0x0 0x00090000>;
+			no-map;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button-reset {
+			label = "reset";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+	};
+
+	/* 16-bit active-low serial shift-register LEDs (G7615AV5 inheritance). */
+	panel_leds: panel-leds {
+		compatible = "zte,zx279133-led-sr";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		data-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
+		clock-gpios = <&gpio1 10 GPIO_ACTIVE_HIGH>;
+		latch-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+		num-leds = <16>;
+
+		led@0 {
+			reg = <0>;
+			label = "green:usb";
+			linux,default-trigger = "usbport";
+			trigger-sources = <&usb2_port1>, <&usb3_port1>;
+		};
+
+		led@1 {
+			reg = <1>;
+			label = "green:wps";
+		};
+
+		led@2 {
+			reg = <2>;
+			label = "green:wlan";
+			linux,default-trigger = "phy0tpt";
+		};
+
+		led@3 {
+			reg = <3>;
+			label = "green:lan4";
+		};
+
+		led@4 {
+			reg = <4>;
+			label = "green:phone";
+		};
+
+		led@5 {
+			reg = <5>;
+			label = "green:lan3";
+		};
+
+		led@8 {
+			reg = <8>;
+			label = "green:pon";
+		};
+
+		led@9 {
+			reg = <9>;
+			label = "red:los";
+		};
+
+		led@10 {
+			reg = <10>;
+			label = "green:net";
+		};
+
+		led@11 {
+			reg = <11>;
+			label = "green:fttr";
+		};
+
+		led@12 {
+			reg = <12>;
+			label = "green:lan1";
+		};
+
+		led@13 {
+			reg = <13>;
+			label = "green:lan2";
+		};
+	};
+
+	/*
+	 * Hardware metadata. The SOFT VID is no longer unknown: U-Boot reads
+	 * 0x02080002 from others+0x400000 and reports "the phy_id is 0x2080002".
+	 * outerphy_desc_mode 0x05 matches the HX5-9saLite RTL8226 @ MDIO1 PHY5
+	 * wiring (mdio_8226_id=1), replacing the G7615AV5 companion-switch path.
+	 */
+	soc {
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_id = <0x2080002>;
+			board_info_name = "DCMG150", "V1.0";
+			outerphy_desc_mode = <0x0 0x05 0x0>;
+			outerphy_desc_name = "", "phy_RTL8226", "";
+		};
+	};
+
+	/*
+	 * Concatenate reclaimed OEM kernel0 (32 MiB) and the contiguous
+	 * usercfg..plugin_data span (153 MiB) into one 185 MiB shared UBI.
+	 * Boot-mode gating: 1 = parallel Denali NAND (&nand), 3 = SPI-NAND.
+	 */
+	ubi-concat {
+		compatible = "mtd-concat";
+		zte,boot-mode-mask = <0x3>;
+		zte,boot-mode-match = <0x1>;
+		devices = <&ubiconcat0 &ubiconcat1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0b900000>;
+			};
+		};
+	};
+};
+
+/* PON TX burst-enable / GPIO pad drive from G7615AV5; unrelated to the 2.5G port. */
+&pinctrl {
+	zte,pad-cfg = <0x6c 0x228a2890 0x7c 0x228924a2>;
+};
+
+/*
+ * 2.5G RJ45 port (HX5-9saLite wiring). A Realtek RTL8226 / RTL8221B C45 PHY
+ * sits at MDIO1 address 5 and connects directly to XMAC0/XPCS0 2500BASE-X,
+ * inheriting phy-mode = "2500base-x", pcs-handle = <&xpcs0> and the SerDes
+ * from zx279133-xgpon-onu.dtsi. No companion switch, no 10GBASE-R fixed-link:
+ * the G7615AV5 DTS's &ssp0/zx279201 and &mdio0 PHY1 nodes are removed here
+ * because DCMG150 has no companion switch on SSP0 and the PHY does not answer
+ * at MDIO0. &mdio0 remains enabled by the shared dtsi for the three internal
+ * 1G PHYs (0xb/0xc/0xd). zxboot releases the PHY before kernel handoff, so
+ * no reset-gpios is declared (gpio0.7/0.8 are the PON management I2C pads).
+ */
+&mdio1 {
+	status = "okay";
+
+	rtl8221b: ethernet-phy@5 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x5>;
+	};
+};
+
+&nppt {
+	label = "lan1";
+	phy-handle = <&rtl8221b>;
+};
+
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+&pon_port {
+	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+};
+
+/*
+ * Parallel Denali NAND. Stock zxboot scans kernel0 for 0x99999999 magic and
+ * boots kernel1 @ 0x02200000 regardless of BootImageNum, so kernel0 can be
+ * reclaimed into UBI while kernel1 keeps the zxboot pure-FIT slot.
+ */
+&nand {
+	zte,boot-mode-mask = <0x3>;
+	zte,boot-mode-match = <0x1>;
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;
+		/* Omit nand-ecc-strength so Denali auto-matches 4-bit/8-bit ECC. */
+		nand-ecc-step-size = <512>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			ubiconcat0: partition@200000 {
+				label = "ubiconcat0";
+				reg = <0x00200000 0x02000000>;
+			};
+
+			partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+				read-only;
+			};
+
+			partition@4800000 {
+				label = "parameter tags";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			/* usercfg + middleware + wlan + phoneapp0/1 + osgi0/1
+			 * + plugin_data = 153 MiB of reclaimable vendor data. */
+			ubiconcat1: partition@4c00000 {
+				label = "ubiconcat1";
+				reg = <0x04c00000 0x09900000>;
+			};
+
+			partition@e500000 {
+				label = "security_plugin";
+				reg = <0x0e500000 0x01000000>;
+				read-only;
+			};
+
+			/* JFFS2 BOSA calibration batch. */
+			partition@f500000 {
+				label = "GN25L95_datas";
+				reg = <0x0f500000 0x00100000>;
+				read-only;
+			};
+		};
+	};
+};
+
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&usb2 {
+	status = "okay";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};

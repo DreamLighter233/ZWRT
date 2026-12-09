@@ -30,6 +30,90 @@ zte_board_name() {
 	echo "${name:-generic}"
 }
 
+zte_zx_has_pcie_wifi() {
+	local st
+	for st in /proc/device-tree/soc/pcie@*/status /proc/device-tree/pcie@*/status; do
+		[ -r "$st" ] || continue
+		case "$(tr -d '\0\r\n' < "$st" 2>/dev/null)" in
+		okay|ok) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# sysupgrade -n drops the normal config tar. Force a minimal backup containing
+# the persisted MT7916 EEPROM into the same /tmp/sysupgrade.tgz so nand.sh's
+# nand_do_restore_config() still seeds it into rootfs_data and firstboot can
+# restore /etc/caldata/ even after the factory caldata MTD was overwritten.
+zte_zx_force_caldata_backup() {
+	local conf_tar=/tmp/sysupgrade.tgz
+	local tmp_tar="/tmp/zte-sysupgrade.$$.tgz"
+	local raw_tar="/tmp/zte-sysupgrade.$$.tar"
+	local root="/tmp/zte-caldata-backup.$$"
+	local list="$root.list"
+	local f rel added=0
+
+	rm -rf "$root" "$list" "$tmp_tar" "$raw_tar" 2>/dev/null || true
+	mkdir -p "$root/etc/caldata" || return 0
+
+	for f in /etc/caldata/* /tmp/zte-mtwifi/*; do
+		[ -f "$f" ] && [ -s "$f" ] || continue
+		rel="etc/caldata/${f##*/}"
+		[ -e "$root/$rel" ] && continue
+		cp -f "$f" "$root/$rel" 2>/dev/null || continue
+		echo "$rel" >> "$list"
+		added=1
+	done
+
+	if [ "$added" -eq 0 ] && zte_zx_has_pcie_wifi && [ -x /usr/sbin/zte-wlan-caldata ]; then
+		/usr/sbin/zte-wlan-caldata \
+			-o "$root/etc/caldata/MT7916_EEPROM.bin" \
+			-e "$root/etc/caldata/mt7916_eeprom.bin" >/dev/null 2>&1
+		for f in "$root"/etc/caldata/*; do
+			[ -f "$f" ] && [ -s "$f" ] || continue
+			echo "etc/caldata/${f##*/}" >> "$list"
+			added=1
+		done
+	fi
+
+	[ "$added" -eq 1 ] || {
+		rm -rf "$root" "$list" 2>/dev/null || true
+		return 0
+	}
+
+	if [ -f "$conf_tar" ]; then
+		gzip -dc "$conf_tar" > "$raw_tar" 2>/dev/null || {
+			rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+		tar -rf "$raw_tar" -C "$root" -T "$list" 2>/dev/null || {
+			rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+		gzip -c "$raw_tar" > "$tmp_tar" 2>/dev/null || {
+			rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+	else
+		tar -czf "$tmp_tar" -C "$root" -T "$list" 2>/dev/null || {
+			rm -rf "$root" "$list" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+	fi
+
+	mv -f "$tmp_tar" "$conf_tar" 2>/dev/null || {
+		rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+		return 0
+	}
+	export UPGRADE_BACKUP="$conf_tar"
+	v "Forced MT7916 EEPROM into sysupgrade backup (survives sysupgrade -n)"
+	rm -rf "$root" "$list" "$raw_tar" 2>/dev/null || true
+}
+
+platform_pre_upgrade() {
+	zte_zx_force_caldata_backup
+}
+
 zte_le32() {
 	set -- $(dd if="$1" bs=4 skip="$2" count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "0x%02x "')
 	[ $# -eq 4 ] || return 1

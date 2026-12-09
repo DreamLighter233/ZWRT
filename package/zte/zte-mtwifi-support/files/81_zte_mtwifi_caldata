@@ -102,10 +102,22 @@ zte_mtwifi_tune_irq_affinity() {
 	done < /proc/interrupts
 }
 
+zte_mtwifi_valid_eeprom() {
+	local f="$1" id
+
+	[ -f "$f" ] && [ -s "$f" ] || return 1
+	[ "$(wc -c < "$f" 2>/dev/null)" -ge 4096 ] 2>/dev/null || return 1
+	id="$(dd if="$f" bs=1 skip=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+	[ "$id" = "79" ]
+}
+
 zte_mtwifi_stage_caldata() {
 	local stage="/tmp/zte-mtwifi/MT7916_EEPROM.bin"
 	local stage_mt76="/tmp/zte-mtwifi/mt7916_eeprom.bin"
-	local sz_hex
+	local persist_dir="/etc/caldata"
+	local persist_full="$persist_dir/MT7916_EEPROM.bin"
+	local persist_mt76="$persist_dir/mt7916_eeprom.bin"
+	local sz_hex have_full=0 have_mt76=0
 
 	zte_mtwifi_has_pcie_wifi || return 0
 	[ -x /usr/sbin/zte-wlan-caldata ] || return 0
@@ -115,22 +127,49 @@ zte_mtwifi_stage_caldata() {
 	# Do NOT gate on /proc/mtd here -- that is what broke Wi-Fi on those
 	# boards. The extractor validates the MT7916 magic itself.
 
-	mkdir -p /tmp/zte-mtwifi /lib/firmware/e2p /lib/firmware/mediatek /etc/wireless/mt7916
-	if [ ! -s "$stage" ] || [ ! -s "$stage_mt76" ]; then
-		/usr/sbin/zte-wlan-caldata -o "$stage" -e "$stage_mt76" >/dev/null 2>&1 || return 0
+	mkdir -p /tmp/zte-mtwifi "$persist_dir" /lib/firmware/e2p /lib/firmware/mediatek /etc/wireless/mt7916
+
+	# Restore from the sysupgrade backup copy first.  This survives both a
+	# normal sysupgrade and sysupgrade -n even when the stock caldata MTD has
+	# been destroyed by UBI formatting.
+	if zte_mtwifi_valid_eeprom "$persist_full"; then
+		cp -f "$persist_full" "$stage" 2>/dev/null && have_full=1
+	fi
+	if zte_mtwifi_valid_eeprom "$persist_mt76"; then
+		cp -f "$persist_mt76" "$stage_mt76" 2>/dev/null && have_mt76=1
+	fi
+	if [ "$have_full" -eq 1 ] && [ "$have_mt76" -eq 0 ]; then
+		dd if="$persist_full" of="$stage_mt76" bs=4096 count=1 2>/dev/null && have_mt76=1
+	fi
+
+	if [ "$have_full" -eq 0 ] || [ "$have_mt76" -eq 0 ]; then
+		/usr/sbin/zte-wlan-caldata -o "$stage" -e "$stage_mt76" >/dev/null 2>&1 || {
+			[ "$have_mt76" -eq 1 ] || return 0
+		}
+	fi
+	[ -s "$stage_mt76" ] || return 0
+
+	# Persist for the next boot / next sysupgrade (including -n).
+	if [ -s "$stage" ] && ! cmp -s "$stage" "$persist_full"; then
+		cp -f "$stage" "$persist_full" 2>/dev/null && sync
+	fi
+	if ! cmp -s "$stage_mt76" "$persist_mt76"; then
+		cp -f "$stage_mt76" "$persist_mt76" 2>/dev/null && sync
 	fi
 
 	# Stage full EEPROM/precal blob for mtkfeeds mtwifi (mt_wifi)
-	ln -sf "$stage" /lib/firmware/MT7916_EEPROM.bin
-	ln -sf "$stage" /lib/firmware/e2p/MT7916_EEPROM.bin
-	[ -e /etc/wireless/mt7916/MT7916_EEPROM.bin ] || \
-		ln -sf "$stage" /etc/wireless/mt7916/MT7916_EEPROM.bin
+	if [ -s "$stage" ]; then
+		ln -sf "$stage" /lib/firmware/MT7916_EEPROM.bin
+		ln -sf "$stage" /lib/firmware/e2p/MT7916_EEPROM.bin
+		[ -e /etc/wireless/mt7916/MT7916_EEPROM.bin ] || \
+			ln -sf "$stage" /etc/wireless/mt7916/MT7916_EEPROM.bin
+	fi
 
 	# Stage 4 KiB EEPROM slice for mainline mac80211/mt76 (mt7915e)
 	ln -sf "$stage_mt76" /lib/firmware/mt7916_eeprom.bin
 	ln -sf "$stage_mt76" /lib/firmware/mediatek/mt7916_eeprom.bin
 
-	if [ ! -s /etc/wireless/l1profile.dat ]; then
+	if [ -s "$stage" ] && [ ! -s /etc/wireless/l1profile.dat ]; then
 		sz_hex=$(printf "0x%x" "$(wc -c < "$stage" | tr -d ' ')")
 		cat > /etc/wireless/l1profile.dat <<EOF
 Default

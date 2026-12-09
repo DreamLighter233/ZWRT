@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zte-mtwifi-support
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 
 PKG_MAINTAINER:=ZWRT Project <dev@zwrt.local>
 PKG_LICENSE:=GPL-2.0-only
@@ -53,6 +53,8 @@ define Package/zte-mtwifi-support/install
 	$(INSTALL_BIN) ./files/zte-mtwifi-dat $(1)/usr/sbin/zte-mtwifi-dat
 	$(INSTALL_DIR) $(1)/lib/preinit
 	$(INSTALL_DATA) ./files/81_zte_mtwifi_caldata $(1)/lib/preinit/81_zte_mtwifi_caldata
+	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+	$(INSTALL_DATA) ./files/zte-mtwifi-caldata.keep $(1)/lib/upgrade/keep.d/zte-mtwifi-caldata
 	$(INSTALL_DIR) $(1)/lib/netifd/wireless
 	$(INSTALL_BIN) ./files/mtwifi.netifd $(1)/lib/netifd/wireless/mtwifi.sh
 	$(INSTALL_DIR) $(1)/lib/wifi

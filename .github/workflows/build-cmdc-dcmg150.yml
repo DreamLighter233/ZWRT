@@ -1,0 +1,102 @@
+name: Build CMDC DCMG150 (mt76 initramfs + sysupgrade)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'dcmg150-mt76-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-cmdc-dcmg150-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ZX279133 / cmdc_dcmg150 - mt76
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure with the repository standard 3-line .config
+        run: |
+          # Exactly the .config form documented in the repository README and
+          # enforced by zwrt-ci-gate.yml: target + subtarget + device only.
+          # DEVICE_PACKAGES in cmdc_dcmg150.mk selects the open-source mt76
+          # stack, so no custom defconfig or extra package lines are needed.
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_cmdc_dcmg150=y
+          EOF
+          make defconfig
+
+          echo "=== verify defconfig expansion ==="
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_cmdc_dcmg150=y$' .config
+          grep -q '^CONFIG_PACKAGE_kmod-mt7915e=y$' .config
+          grep -q '^CONFIG_PACKAGE_kmod-mt7916-firmware=y$' .config
+          grep -q '^CONFIG_PACKAGE_wpad-openssl=y$' .config
+          grep -q '^CONFIG_PACKAGE_zte-mtwifi-support=y$' .config
+          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y$' .config
+          ! grep -q '^CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y$' .config
+          ! grep -q '^CONFIG_PACKAGE_luci-app-zte-mtwifi=y$' .config
+          echo "configuration OK"
+
+      - name: Download source packages
+        run: make download -j$(nproc)
+
+      - name: Build firmware
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Verify official images
+        run: |
+          echo "=== build artifacts ==="
+          ls -lh bin/targets/zte/zx279133/
+          itb=$(ls bin/targets/zte/zx279133/*dcmg150*initramfs.itb)
+          sys=$(ls bin/targets/zte/zx279133/*dcmg150*squashfs-sysupgrade.bin)
+          echo "INITRAMFS_IMAGE=$itb"
+          echo "SYSUPGRADE_IMAGE=$sys"
+          test -s "$itb"
+          test -s "$sys"
+
+      - name: Upload initramfs.itb
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmdc-dcmg150-mt76-initramfs
+          path: bin/targets/zte/zx279133/*dcmg150*initramfs.itb
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload sysupgrade.bin
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmdc-dcmg150-mt76-sysupgrade
+          path: bin/targets/zte/zx279133/*dcmg150*squashfs-sysupgrade.bin
+          if-no-files-found: error
+          retention-days: 90

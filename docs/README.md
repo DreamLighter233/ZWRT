@@ -20,6 +20,7 @@
 | **ZTE ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | 已实测 | 合并大空间单槽（`16M kernel + 106M ubi`） | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
 | **STAR SG350H** *(兼容 SG351 / SG350 v1.1)* | `star_sg350h` | 已实测 | `zxboot-ubi`（免改 U-Boot 环境变量，`conf@00080002`） | [ttl-flash-sg350h.md](ttl-flash-sg350h.md) |
 | **CMDC HX5-9saLite** *(OEM F627 V6.0)* | `cmdc_hx5-9salite` | 已实测 | `zxboot-ubi`（免改 U-Boot 环境变量，FIT 内含按 SOFT VID 生成的多个配置节点） | [ttl-flash-hx5-9salite.md](ttl-flash-hx5-9salite.md) |
+| **CMDC DCMG150** *(Combo PON + Wi-Fi 6)* | `cmdc_dcmg150` | 测试 / 未实机验证 | `zxboot-ubi`（免改 U-Boot 环境变量，FIT 内含 `conf@02080002` 及回退节点） | [ttl-flash-dcmg150.md](ttl-flash-dcmg150.md) |
 | **Skyworth SK-D840N** *(移动无 Wi-Fi)* | `skyworth_sk-d840n` | 已实测 | `zxboot-ubi`（免改 U-Boot 环境变量，`conf@133`） | [ttl-flash-sk-d840n.md](ttl-flash-sk-d840n.md) |
 | **ZTE ZXHN F7005MV3** *(移动)* | `zte_f7005mv3` | 已实测 | `nand-ubi`（需改 U-Boot 环境变量，`16M kernel + 233M ubi`） | [ttl-flash-f7005mv3.md](ttl-flash-f7005mv3.md) |
 | **ZTE ZXHN G7615** *(CU / CT)* | `zte_g7615` | 测试 / 未实机验证 | 64-bit FIT `conf@132SG`（暂仅产出 `initramfs.itb`） | [ttl-flash-g7615.md](ttl-flash-g7615.md) |

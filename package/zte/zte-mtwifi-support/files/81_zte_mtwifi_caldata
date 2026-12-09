@@ -109,7 +109,11 @@ zte_mtwifi_stage_caldata() {
 
 	zte_mtwifi_has_pcie_wifi || return 0
 	[ -x /usr/sbin/zte-wlan-caldata ] || return 0
-	grep -q '"wlan"' /proc/mtd 2>/dev/null || return 0
+	# A dedicated "wlan" MTD is not required: zte-wlan-caldata now also
+	# scans MTD partitions for caldata folded into a larger region
+	# (e.g. CMDC DCMG150 merges stock "wlan" into "ubiconcat1").
+	# Do NOT gate on /proc/mtd here -- that is what broke Wi-Fi on those
+	# boards. The extractor validates the MT7916 magic itself.
 
 	mkdir -p /tmp/zte-mtwifi /lib/firmware/e2p /lib/firmware/mediatek /etc/wireless/mt7916
 	if [ ! -s "$stage" ] || [ ! -s "$stage_mt76" ]; then

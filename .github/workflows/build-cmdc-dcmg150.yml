@@ -85,18 +85,10 @@ jobs:
           test -s "$itb"
           test -s "$sys"
 
-      - name: Upload initramfs.itb
+      - name: Upload all build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: cmdc-dcmg150-mt76-initramfs
-          path: bin/targets/zte/zx279133/*dcmg150*initramfs.itb
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Upload sysupgrade.bin
-        uses: actions/upload-artifact@v4
-        with:
-          name: cmdc-dcmg150-mt76-sysupgrade
-          path: bin/targets/zte/zx279133/*dcmg150*squashfs-sysupgrade.bin
+          name: cmdc-dcmg150-mt76-build-artifacts
+          path: bin/targets/zte/zx279133/
           if-no-files-found: error
           retention-days: 90

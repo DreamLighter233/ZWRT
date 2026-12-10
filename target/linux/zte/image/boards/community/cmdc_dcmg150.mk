@@ -21,6 +21,7 @@ define Device/cmdc_dcmg150
   DEVICE_VENDOR := CMDC
   DEVICE_MODEL := DCMG150
   DEVICE_DTS := zx279133-cmdc-dcmg150
+  ZTE_ONU_HEADER_LAYOUT := dcmg150
   DEVICE_DTS_CONFIG := conf@02080002 conf@2080002 conf@00080002 conf@00180491 conf@180491 conf@00180191 conf@180191 conf@133
   DEVICE_PACKAGES += \
 	kmod-leds-zx279133-sr \

@@ -107,7 +107,7 @@ zte_mtwifi_valid_eeprom() {
 
 	[ -f "$f" ] && [ -s "$f" ] || return 1
 	[ "$(wc -c < "$f" 2>/dev/null)" -ge 4096 ] 2>/dev/null || return 1
-	id="$(dd if="$f" bs=1 skip=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+	id="$(dd if="$f" bs=1 skip=1 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')"
 	[ "$id" = "79" ]
 }
 

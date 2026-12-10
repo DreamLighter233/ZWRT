@@ -37,6 +37,7 @@ define Build/zte-onu-firmware
 		"$@" "$@.new" \
 		--rootfs "$(IMAGE_ROOTFS)" \
 		$(if $(1),--slot-size $(1)) \
+		$(if $(filter dcmg150,$(ZTE_ONU_HEADER_LAYOUT)),--header-layout dcmg150) \
 		-v "$(VERSION_DIST) $(VERSION_NUMBER)" -p "$(DEVICE_MODEL)" && \
 	mv "$@.new" "$@"
 endef
@@ -46,6 +47,7 @@ define Build/zte-onu-kernel-slot
 		$(TOPDIR)/target/linux/zte/mkfw/zte-onu-mkfw.py \
 		"$@" "$@.new" \
 		$(if $(1),--slot-size $(1)) \
+		$(if $(filter dcmg150,$(ZTE_ONU_HEADER_LAYOUT)),--header-layout dcmg150) \
 		-v "$(VERSION_DIST) $(VERSION_NUMBER)" -p "$(DEVICE_MODEL)" && \
 	mv "$@.new" "$@"
 endef

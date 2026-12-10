@@ -273,7 +273,7 @@ zte_sr1010_max_do_upgrade() {
 
 zte_onu_check_kernel_slot() {
 	local img="$1"
-	local img_size magic flag0 flag1 fit_total_sz fit_sz aligned_fit
+	local img_size magic flag0 flag_generic flag_dcmg150 fit_total_sz fit_sz aligned_fit
 	local fit_ofs fit_magic rootfs_ofs total_sz rootfs_sz
 	local mtd_idx erasesz part_sz max_sz
 
@@ -303,12 +303,23 @@ zte_onu_check_kernel_slot() {
 	rootfs_ofs="$(zte_le32 "$img" 25)" || return 1
 	total_sz="$(zte_le32 "$img" 26)" || return 1
 	rootfs_sz="$(zte_le32 "$img" 27)" || return 1
-	flag1="$(zte_le32 "$img" 67)" || return 1
+	# Generic ZXIC images set the second flag at 0x10c and store the header
+	# CRC at 0x110.  CMDC DCMG150's zxboot instead uses 0x14c / 0x150.
+	flag_generic="$(zte_le32 "$img" 67)" || return 1
+	flag_dcmg150="$(zte_le32 "$img" 83)" || return 1
 
-	[ "$flag0" -eq 1 ] && [ "$flag1" -eq 1 ] || {
-		v "invalid ZTE ONU kernel-slot header flags ($flag0/$flag1)"
+	[ "$flag0" -eq 1 ] || {
+		v "invalid ZTE ONU kernel-slot primary header flag ($flag0)"
 		return 1
 	}
+	if [ "$flag_dcmg150" -eq 1 ] && [ "$flag_generic" -eq 0 ]; then
+		:
+	elif [ "$flag_generic" -eq 1 ] && [ "$flag_dcmg150" -eq 0 ]; then
+		:
+	else
+		v "invalid ZTE ONU kernel-slot header flags (0x10c=$flag_generic 0x14c=$flag_dcmg150)"
+		return 1
+	fi
 
 	[ "$fit_ofs" -eq 480 ] || {
 		v "invalid ZTE ONU FIT header offset ($fit_ofs)"

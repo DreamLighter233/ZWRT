@@ -266,6 +266,19 @@
 	zte,keep-txp-gpio-mux;
 	zte,defer-tx-until-configured;
 	zte,gpon-serdes-a0 = <0x55555555>;
+
+	/*
+	 * DCMG150 is a combo-PON ONU deployed against both a pure 1490/1310 nm
+	 * GPON OLT and XG-PON. The dual-BoB autodetection in zte-pon-mgr only
+	 * recognises the G7615AV5-style auxiliary BOSA wiring (zte,gpon-i2c /
+	 * gpon-txp-gpios / gpon-mux-gpios); this board's GPON BOSA wiring has
+	 * not been verified against those GPIOs, so do not claim them here.
+	 * Declare the supported modes explicitly instead: this restores the
+	 * GPON option in LuCI and the capability report without asserting any
+	 * unverified GPIO/I2C wiring. GPON SerDes bring-up is handled by
+	 * zte,gpon-serdes-a0 above.
+	 */
+	zte,supported-pon-modes = "xgpon", "gpon", "10gepon_asym";
 };
 
 /*

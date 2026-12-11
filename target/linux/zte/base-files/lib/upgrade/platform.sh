@@ -30,6 +30,154 @@ zte_board_name() {
 	echo "${name:-generic}"
 }
 
+zte_zx_has_pcie_wifi() {
+	local st
+	for st in /proc/device-tree/soc/pcie@*/status /proc/device-tree/pcie@*/status; do
+		[ -r "$st" ] || continue
+		case "$(tr -d '\0\r\n' < "$st" 2>/dev/null)" in
+		okay|ok) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+zte_zx_caldata_dev() {
+	local mtd
+	[ -r /proc/mtd ] || return 1
+	mtd="$(sed -n 's/^\(mtd[0-9]*\):.*"caldata".*$/\1/p' /proc/mtd 2>/dev/null | head -1)"
+	[ -n "$mtd" ] || return 1
+	[ -c "/dev/$mtd" ] || return 1
+	echo "/dev/$mtd"
+}
+
+zte_zx_valid_caldata_file() {
+	local f="$1"
+	[ -f "$f" ] && [ -s "$f" ] || return 1
+	[ "$(wc -c < "$f" 2>/dev/null)" -ge 4096 ] 2>/dev/null || return 1
+	[ "$(dd if="$f" bs=1 skip=1 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')" = "79" ]
+}
+
+# Store a 4 KiB MT7916 EEPROM in the dedicated "caldata" MTD partition.  It
+# sits outside UBI/kernel1, so sysupgrade (including -n) cannot erase it.
+zte_zx_write_caldata_mtd() {
+	local dev src cur tmp
+	dev="$(zte_zx_caldata_dev)" || return 0
+	command -v flash_erase >/dev/null 2>&1 || return 0
+	command -v nandwrite >/dev/null 2>&1 || return 0
+
+	for src in /etc/caldata/mt7916_eeprom.bin \
+		/tmp/zte-mtwifi/mt7916_eeprom.bin \
+		/lib/firmware/mediatek/mt7916_eeprom.bin \
+		/lib/firmware/mt7916_eeprom.bin; do
+		zte_zx_valid_caldata_file "$src" && break
+	done
+
+	tmp="/tmp/zte-caldata-write.$$"
+	if ! zte_zx_valid_caldata_file "$src"; then
+		/usr/sbin/zte-wlan-caldata -o /dev/null -e "$tmp" >/dev/null 2>&1 || {
+			rm -f "$tmp"
+			return 0
+		}
+		src="$tmp"
+	fi
+
+	dd if="$src" of="$tmp.4k" bs=4096 count=1 2>/dev/null || {
+		rm -f "$tmp" "$tmp.4k"
+		return 0
+	}
+	dd if="$dev" of="$tmp.cur" bs=4096 count=1 2>/dev/null || true
+	cmp -s "$tmp.4k" "$tmp.cur" && {
+		rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+		return 0
+	}
+	flash_erase "$dev" 0 1 >/dev/null 2>&1 || {
+		rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+		return 0
+	}
+	nandwrite -p "$dev" "$tmp.4k" >/dev/null 2>&1 || {
+		rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+		return 0
+	}
+	v "Stored MT7916 EEPROM in dedicated caldata MTD ($dev)"
+	rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+}
+
+# sysupgrade -n drops the normal config tar. Force a minimal backup containing
+# the persisted MT7916 EEPROM into the same /tmp/sysupgrade.tgz so nand.sh's
+# nand_do_restore_config() still seeds it into rootfs_data and firstboot can
+# restore /etc/caldata/ even after the factory caldata MTD was overwritten.
+zte_zx_force_caldata_backup() {
+	local conf_tar=/tmp/sysupgrade.tgz
+	local tmp_tar="/tmp/zte-sysupgrade.$$.tgz"
+	local raw_tar="/tmp/zte-sysupgrade.$$.tar"
+	local root="/tmp/zte-caldata-backup.$$"
+	local list="$root.list"
+	local f rel added=0
+
+	rm -rf "$root" "$list" "$tmp_tar" "$raw_tar" 2>/dev/null || true
+	mkdir -p "$root/etc/caldata" || return 0
+
+	for f in /etc/caldata/* /tmp/zte-mtwifi/* \
+		 /lib/firmware/mediatek/mt7916_eeprom.bin \
+		 /lib/firmware/mt7916_eeprom.bin /rom/etc/caldata/*; do
+		[ -f "$f" ] && [ -s "$f" ] || continue
+		rel="etc/caldata/${f##*/}"
+		[ -e "$root/$rel" ] && continue
+		cp -f "$f" "$root/$rel" 2>/dev/null || continue
+		echo "$rel" >> "$list"
+		added=1
+	done
+
+	if [ "$added" -eq 0 ] && zte_zx_has_pcie_wifi && [ -x /usr/sbin/zte-wlan-caldata ]; then
+		/usr/sbin/zte-wlan-caldata \
+			-o "$root/etc/caldata/MT7916_EEPROM.bin" \
+			-e "$root/etc/caldata/mt7916_eeprom.bin" >/dev/null 2>&1
+		for f in "$root"/etc/caldata/*; do
+			[ -f "$f" ] && [ -s "$f" ] || continue
+			echo "etc/caldata/${f##*/}" >> "$list"
+			added=1
+		done
+	fi
+
+	[ "$added" -eq 1 ] || {
+		rm -rf "$root" "$list" 2>/dev/null || true
+		return 0
+	}
+
+	if [ -f "$conf_tar" ]; then
+		gzip -dc "$conf_tar" > "$raw_tar" 2>/dev/null || {
+			rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+		tar -rf "$raw_tar" -C "$root" -T "$list" 2>/dev/null || {
+			rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+		gzip -c "$raw_tar" > "$tmp_tar" 2>/dev/null || {
+			rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+	else
+		tar -czf "$tmp_tar" -C "$root" -T "$list" 2>/dev/null || {
+			rm -rf "$root" "$list" "$tmp_tar" 2>/dev/null || true
+			return 0
+		}
+	fi
+
+	mv -f "$tmp_tar" "$conf_tar" 2>/dev/null || {
+		rm -rf "$root" "$list" "$raw_tar" "$tmp_tar" 2>/dev/null || true
+		return 0
+	}
+	export UPGRADE_BACKUP="$conf_tar"
+	v "Forced MT7916 EEPROM into sysupgrade backup (survives sysupgrade -n)"
+	rm -rf "$root" "$list" "$raw_tar" 2>/dev/null || true
+}
+
+platform_pre_upgrade() {
+	zte_zx_force_caldata_backup
+	zte_zx_write_caldata_mtd
+}
+
 zte_le32() {
 	set -- $(dd if="$1" bs=4 skip="$2" count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "0x%02x "')
 	[ $# -eq 4 ] || return 1
@@ -189,7 +337,7 @@ zte_sr1010_max_do_upgrade() {
 
 zte_onu_check_kernel_slot() {
 	local img="$1"
-	local img_size magic flag0 flag1 fit_total_sz fit_sz aligned_fit
+	local img_size magic flag0 flag_generic flag_dcmg150 fit_total_sz fit_sz aligned_fit
 	local fit_ofs fit_magic rootfs_ofs total_sz rootfs_sz
 	local mtd_idx erasesz part_sz max_sz
 
@@ -219,12 +367,23 @@ zte_onu_check_kernel_slot() {
 	rootfs_ofs="$(zte_le32 "$img" 25)" || return 1
 	total_sz="$(zte_le32 "$img" 26)" || return 1
 	rootfs_sz="$(zte_le32 "$img" 27)" || return 1
-	flag1="$(zte_le32 "$img" 67)" || return 1
+	# Generic ZXIC images set the second flag at 0x10c and store the header
+	# CRC at 0x110.  CMDC DCMG150's zxboot instead uses 0x14c / 0x150.
+	flag_generic="$(zte_le32 "$img" 67)" || return 1
+	flag_dcmg150="$(zte_le32 "$img" 83)" || return 1
 
-	[ "$flag0" -eq 1 ] && [ "$flag1" -eq 1 ] || {
-		v "invalid ZTE ONU kernel-slot header flags ($flag0/$flag1)"
+	[ "$flag0" -eq 1 ] || {
+		v "invalid ZTE ONU kernel-slot primary header flag ($flag0)"
 		return 1
 	}
+	if [ "$flag_dcmg150" -eq 1 ] && [ "$flag_generic" -eq 0 ]; then
+		:
+	elif [ "$flag_generic" -eq 1 ] && [ "$flag_dcmg150" -eq 0 ]; then
+		:
+	else
+		v "invalid ZTE ONU kernel-slot header flags (0x10c=$flag_generic 0x14c=$flag_dcmg150)"
+		return 1
+	fi
 
 	[ "$fit_ofs" -eq 480 ] || {
 		v "invalid ZTE ONU FIT header offset ($fit_ofs)"

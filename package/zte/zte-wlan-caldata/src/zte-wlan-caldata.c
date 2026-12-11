@@ -253,6 +253,26 @@ static uint8_t *slurp_readonly(const char *path, size_t *out_len)
 	return buf;
 }
 
+/* Read a partition from an arbitrary offset (used by the full-MTD scan:
+ * an EEPROM/JFFS2 signature may start well into a concatenated partition). */
+static uint8_t *slurp_readonly_at(const char *path, off_t offset,
+				  size_t *out_len)
+{
+	int fd;
+	uint8_t *buf;
+
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	if (lseek(fd, offset, SEEK_SET) == (off_t)-1) {
+		close(fd);
+		return NULL;
+	}
+	buf = slurp_fd_readonly(fd, out_len);
+	close(fd);
+	return buf;
+}
+
 static uint8_t *slurp_mtd_by_name(const char *want_name, size_t *out_len,
 				  char *desc_out, size_t desc_sz)
 {
@@ -784,6 +804,167 @@ static int write_atomic(const char *out_path, const uint8_t *data, size_t len)
 	return 0;
 }
 
+/*
+ * Extract a per-unit MT7916/MT7915 EEPROM from one raw MTD image into a
+ * freshly allocated cal_buf.  Handles both stock layouts: a raw EEPROM at
+ * offset 0, and a JFFS2 filesystem holding "/caldata" (or an OEM backup such
+ * as "MT7916_EEPROM.bin" / "MT7916_EEPROM_bak.bin").  The JFFS2 candidate
+ * list covers the DCMG150 "parameter tags" partition, whose stock "wlan"
+ * image was folded into the shared UBI; the per-unit calibration survives
+ * only as MT7916_EEPROM_bak.bin there.
+ *
+ * Returns 0 and fills *cal_out / *cal_len_out on success, non-zero otherwise.
+ * The in-RAM MAC patch is applied by the caller once a buffer is chosen.
+ */
+static int extract_caldata_from_part(const uint8_t *part_buf, size_t part_len,
+				     const char *jffs2_name,
+				     uint8_t **cal_out, size_t *cal_len_out)
+{
+	/* Case 1: Raw MT7916/MT7915 EEPROM image at offset 0 */
+	if (is_mtk_eeprom_magic(part_buf, part_len)) {
+		size_t cap = part_len < MT7916_STD_A0K_SIZE ?
+			     part_len : MT7916_STD_A0K_SIZE;
+		size_t last_non_ff = 0, idx;
+
+		for (idx = cap; idx > 0; idx--) {
+			if (part_buf[idx - 1] != 0xff) {
+				last_non_ff = idx;
+				break;
+			}
+		}
+
+		if (last_non_ff <= MT7916_STD_30K_SIZE &&
+		    part_len >= MT7916_STD_30K_SIZE)
+			*cal_len_out = MT7916_STD_30K_SIZE;
+		else
+			*cal_len_out = cap;
+
+		*cal_out = malloc(*cal_len_out);
+		if (!*cal_out)
+			return 1;
+		memcpy(*cal_out, part_buf, *cal_len_out);
+		return 0;
+	}
+
+	/* Case 2: Read-only JFFS2 extraction with CRC32 validation.  Try the
+	 * requested name first, then the two known stock EEPROM filenames. */
+	*cal_out = extract_jffs2_file(part_buf, part_len, jffs2_name,
+				      cal_len_out);
+	if (!*cal_out && strcmp(jffs2_name, "MT7916_EEPROM.bin") != 0)
+		*cal_out = extract_jffs2_file(part_buf, part_len,
+					     "MT7916_EEPROM.bin", cal_len_out);
+	if (!*cal_out)
+		*cal_out = extract_jffs2_file(part_buf, part_len,
+					     "MT7916_EEPROM_bak.bin",
+					     cal_len_out);
+
+	if (!*cal_out || *cal_len_out < 4096 ||
+	    !is_mtk_eeprom_magic(*cal_out, *cal_len_out)) {
+		free(*cal_out);
+		*cal_out = NULL;
+		return 1;
+	}
+	return 0;
+}
+
+/*
+ * Scan all MTD partitions at eraseblock granularity for an EEPROM/JFFS2
+ * signature and validate each hit with the full extractor.  Used when no
+ * dedicated "wlan" MTD exists (e.g. DCMG150 folds it into ubiconcat1).
+ * Searching for the actual caldata dirent -- not just a JFFS2 node header --
+ * avoids false positives from usercfg/plugin JFFS2 regions.
+ */
+static uint8_t *scan_all_mtds(const char *jffs2_name, size_t *cal_len_out,
+			      char *desc_out, size_t desc_sz)
+{
+	DIR *dir = opendir("/sys/class/mtd");
+	struct dirent *de;
+	const size_t eraseblock = 128 * 1024;
+	const size_t max_scan = 256U * 1024U * 1024U;
+	uint8_t *cal_buf = NULL;
+
+	if (!dir)
+		return NULL;
+
+	while ((de = readdir(dir)) != NULL && !cal_buf) {
+		char dev_path[300];
+		char sys_path[320];
+		char line[64];
+		uint8_t hdr[8];
+		off_t off = 0;
+		int prev_sig = 0;
+		int fd;
+
+		if (strncmp(de->d_name, "mtd", 3) != 0 ||
+		    strchr(de->d_name, 'r') != NULL)
+			continue;
+
+		snprintf(dev_path, sizeof(dev_path), "/dev/%s", de->d_name);
+		fd = open(dev_path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) {
+			unsigned int maj = 0, min = 0;
+			FILE *fp;
+
+			/* /dev node not populated yet: build an ephemeral
+			 * read-only character node from sysfs dev:major:minor. */
+			snprintf(sys_path, sizeof(sys_path),
+				 "/sys/class/mtd/%s/dev", de->d_name);
+			fp = fopen(sys_path, "r");
+			if (!fp)
+				continue;
+			if (fgets(line, sizeof(line), fp) &&
+			    sscanf(line, "%u:%u", &maj, &min) == 2 && maj > 0) {
+				char tmp_node[300];
+
+				snprintf(tmp_node, sizeof(tmp_node),
+					 "/tmp/.zte-scan-%s.%d",
+					 de->d_name, (int)getpid());
+				unlink(tmp_node);
+				if (mknod(tmp_node, S_IFCHR | 0600,
+					  makedev(maj, min)) == 0) {
+					fd = open(tmp_node, O_RDONLY | O_CLOEXEC);
+					unlink(tmp_node);
+				}
+			}
+			fclose(fp);
+			if (fd < 0)
+				continue;
+		}
+
+		while (off < (off_t)max_scan && !cal_buf) {
+			ssize_t r = pread(fd, hdr, sizeof(hdr), off);
+			int sig;
+
+			if (r < 4)
+				break;
+			sig = is_mtk_eeprom_magic(hdr, (size_t)r) ||
+			      (r >= 2 && hdr[0] == 0x85 && hdr[1] == 0x19);
+			/* Only probe at the start of a signature region: JFFS2
+			 * partitions repeat the node magic every eraseblock. */
+			if (sig && !prev_sig) {
+				uint8_t *part_buf;
+				size_t part_len = 0;
+
+				part_buf = slurp_readonly_at(dev_path, off,
+							     &part_len);
+				if (part_buf && part_len >= 4096)
+					extract_caldata_from_part(
+						part_buf, part_len, jffs2_name,
+						&cal_buf, cal_len_out);
+				free(part_buf);
+			}
+			prev_sig = sig;
+			off += eraseblock;
+		}
+		close(fd);
+	}
+	closedir(dir);
+
+	if (cal_buf && desc_out && desc_sz > 0)
+		snprintf(desc_out, desc_sz, "mtd:scan");
+	return cal_buf;
+}
+
 int main(int argc, char **argv)
 {
 	const char *in_path = NULL;
@@ -825,73 +1006,37 @@ int main(int argc, char **argv)
 	}
 
 	if (in_path) {
+		/* Explicit source: -i <mtd_or_file>. */
 		part_buf = slurp_readonly(in_path, &part_len);
+		if (part_buf && part_len >= 4096)
+			extract_caldata_from_part(part_buf, part_len,
+						  jffs2_name, &cal_buf,
+						  &cal_len);
+		free(part_buf);
+		part_buf = NULL;
 	} else {
+		/* Prefer the dedicated "wlan" MTD on stock boards. */
 		part_buf = slurp_mtd_by_name("wlan", &part_len,
 					     mtd_desc, sizeof(mtd_desc));
-		in_path = mtd_desc;
-	}
-
-	if (!part_buf || part_len < 4096) {
-		fprintf(stderr, "zte-wlan-caldata: failed to read %s\n", in_path);
+		if (part_buf && part_len >= 4096)
+			extract_caldata_from_part(part_buf, part_len,
+						  jffs2_name, &cal_buf,
+						  &cal_len);
 		free(part_buf);
-		return 1;
+		part_buf = NULL;
 	}
 
-	/* Case 1: Raw MT7916/MT7915 EEPROM image at offset 0 */
-	if (is_mtk_eeprom_magic(part_buf, part_len)) {
-		size_t cap = part_len < MT7916_STD_A0K_SIZE ?
-			     part_len : MT7916_STD_A0K_SIZE;
-		size_t last_non_ff = 0, idx;
+	/* No dedicated "wlan" MTD with valid caldata (e.g. CMDC DCMG150 folds
+	 * it into ubiconcat1): scan every MTD at eraseblock granularity for the
+	 * EEPROM/JFFS2 signature and validate each hit. */
+	if (!cal_buf)
+		cal_buf = scan_all_mtds(jffs2_name, &cal_len,
+					mtd_desc, sizeof(mtd_desc));
 
-		for (idx = cap; idx > 0; idx--) {
-			if (part_buf[idx - 1] != 0xff) {
-				last_non_ff = idx;
-				break;
-			}
-		}
-
-		if (last_non_ff <= MT7916_STD_30K_SIZE &&
-		    part_len >= MT7916_STD_30K_SIZE)
-			cal_len = MT7916_STD_30K_SIZE;
-		else
-			cal_len = cap;
-
-		maybe_patch_placeholder_mac(part_buf, cal_len);
-
-		ret = 0;
-		if (out_path) {
-			if (write_atomic(out_path, part_buf, cal_len) == 0) {
-				printf("zte-wlan-caldata: extracted raw EEPROM (%zu bytes, id=0x%02x%02x) -> %s\n",
-				       cal_len, part_buf[1], part_buf[0], out_path);
-			} else {
-				ret = 1;
-			}
-		}
-		if (ret == 0 && mt76_eeprom_path) {
-			if (write_atomic(mt76_eeprom_path, part_buf, 4096) == 0) {
-				printf("zte-wlan-caldata: extracted mt76 4K EEPROM (id=0x%02x%02x) -> %s\n",
-				       part_buf[1], part_buf[0], mt76_eeprom_path);
-			} else {
-				ret = 1;
-			}
-		}
-		free(part_buf);
-		return ret;
-	}
-
-	/* Case 2: Read-only JFFS2 extraction with CRC32 validation */
-	cal_buf = extract_jffs2_file(part_buf, part_len, jffs2_name, &cal_len);
-	if (!cal_buf && strcmp(jffs2_name, "MT7916_EEPROM.bin") != 0)
-		cal_buf = extract_jffs2_file(part_buf, part_len,
-					     "MT7916_EEPROM.bin", &cal_len);
-
-	if (!cal_buf || cal_len < 4096 || !is_mtk_eeprom_magic(cal_buf, cal_len)) {
+	if (!cal_buf) {
 		fprintf(stderr,
-			"zte-wlan-caldata: no valid MT7916 caldata found in %s\n",
-			in_path);
-		free(cal_buf);
-		free(part_buf);
+			"zte-wlan-caldata: no valid MT7916 caldata found (%s)\n",
+			in_path ? in_path : "any MTD partition");
 		return 1;
 	}
 

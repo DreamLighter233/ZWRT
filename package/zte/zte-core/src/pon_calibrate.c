@@ -164,6 +164,7 @@ struct calib_mount {
 
 struct calib_cfg_map {
 	int chip_sel;   /* -1 = auto, 0=UX3360, 1=GN28L95, 2=UX3361, 3=GN28L97, 4=GN28L96 */
+	int olt_bob;    /* -1 = unset; GPON/OLT-side BOSA id from BOB_CHIP_SELECT */
 	int gn97_mcu;   /* -1 = unset, 0=EEPROM, 1=host-load */
 	int gn96_mcu;
 	int ux61_mcu;
@@ -234,6 +235,52 @@ static bool parse_oem_scalar_int(const char *path, int *val_out)
 			vp++;
 		if (!*vp)
 			continue;
+		char *end = NULL;
+		long v = strtol(vp, &end, 0);
+		if (end != vp) {
+			*val_out = (int)v;
+			fclose(fp);
+			return true;
+		}
+	}
+	fclose(fp);
+	return false;
+}
+
+/* Read one named key from a `key : value` / `key=value` OEM config file.
+ * Unlike parse_oem_scalar_int() this does not stop at the first key, so dual
+ * BOSA boards can expose both `current` (XGPON side) and `olt_bob` (GPON side).
+ */
+static bool parse_oem_named_int(const char *path, const char *want_key,
+				int *val_out)
+{
+	FILE *fp = fopen(path, "r");
+	char line[256];
+	size_t klen = strlen(want_key);
+
+	if (!fp)
+		return false;
+	while (fgets(line, sizeof(line), fp)) {
+		char *p = line;
+		while (*p && isspace((unsigned char)*p))
+			p++;
+		if (!*p || *p == '#' || *p == ';')
+			continue;
+		char *sep = strchr(p, ':');
+		if (!sep)
+			sep = strchr(p, '=');
+		if (!sep)
+			continue;
+		/* key = [p, sep), trimmed trailing whitespace */
+		char *kend = sep;
+		while (kend > p && isspace((unsigned char)kend[-1]))
+			kend--;
+		if ((size_t)(kend - p) != klen ||
+		    strncasecmp(p, want_key, klen) != 0)
+			continue;
+		char *vp = sep + 1;
+		while (*vp && isspace((unsigned char)*vp))
+			vp++;
 		char *end = NULL;
 		long v = strtol(vp, &end, 0);
 		if (end != vp) {
@@ -363,10 +410,20 @@ static void scan_oem_bob_config_dir(const char *dir, int mnt_idx,
 
 	for (size_t i = 0; i < sizeof(chip_sel_paths) / sizeof(chip_sel_paths[0]) &&
 	     cfg->chip_sel < 0; i++) {
-		if (file_exists_nonempty(dir, chip_sel_paths[i], fp, sizeof(fp), NULL) &&
-		    parse_oem_scalar_int(fp, &val)) {
+		if (!file_exists_nonempty(dir, chip_sel_paths[i], fp, sizeof(fp), NULL))
+			continue;
+		/* `current` is the XGPON-side BOSA; prefer it over the legacy
+		 * first-scalar parse.  `olt_bob` describes the GPON/OLT-side
+		 * BOSA on dual-BOSA combo boards (e.g. DCMG150: current=2
+		 * UX3361 for XGPON, olt_bob=15 UX3320 for GPON).  Capture both
+		 * so the caller can route calibration by the active PON mode.
+		 */
+		if (parse_oem_named_int(fp, "current", &val))
 			cfg->chip_sel = val;
-		}
+		else if (parse_oem_scalar_int(fp, &val))
+			cfg->chip_sel = val;
+		if (parse_oem_named_int(fp, "olt_bob", &val))
+			cfg->olt_bob = val;
 	}
 
 	for (size_t i = 0; i < sizeof(mcu_paths) / sizeof(mcu_paths[0]); i++) {
@@ -1097,6 +1154,22 @@ static bool detect_want_epon_mode(void)
 	return want_epon;
 }
 
+/* Active PON mode from /etc/config/pon (defaults to XGPON, matching the
+ * OEM/U-Boot default).  Used to route dual-BOSA calibration by mode. */
+static uint8_t detect_pon_mode(void)
+{
+	struct zc_uci_doc doc;
+	uint8_t mode = ZTE_PON_MODE_XGPON;
+
+	if (zc_uci_load("/etc/config/pon", &doc) == 0) {
+		const struct zc_uci_sec *sec = zc_uci_find_named(&doc, "pon", "main");
+		const char *s = zc_uci_get(sec, "mode", "xgpon");
+		mode = zte_mode_from_str(s);
+		zc_uci_free(&doc);
+	}
+	return mode;
+}
+
 enum calib_target_kind {
 	CALIB_TARGET_NONE = 0,
 	CALIB_TARGET_UX3361_INI,
@@ -1531,8 +1604,36 @@ int zte_pon_calibrate_main(int argc, char **argv)
 	}
 
 	/* 1. Scan OEM BOB_CHIP_SELECT and *_MCU_MODE across mounted partitions */
-	struct calib_cfg_map cfg = { -1, -1, -1, -1, -1, -1, -1, "" };
+	struct calib_cfg_map cfg = { -1, -1, -1, -1, -1, -1, -1, -1, "" };
 	scan_oem_bob_config(mounts, nmnts, &cfg);
+
+	/*
+	 * 1b. Dual-BOSA combo boards (CMDC DCMG150 and friends) carry two OLT
+	 * BOSA chips selected by PON mode.  BOB_CHIP_SELECT holds two values:
+	 *   current = XGPON-side BOSA (2 = UX3361, U-Boot's default mode)
+	 *   olt_bob = GPON-side BOSA  (15 = UX3320, per OEM/comboard wiring)
+	 * The two BOSAs share I2C 0x51 and are muxed by PON mode.  Pushing the
+	 * XGPON side's UX3361 LUT into the GPON BOSA destroys its CDR lock
+	 * (rx_los=1, cdr_locked=0, ONU stuck in O1).  When the active mode is
+	 * GPON and a GPON-side BOSA is advertised, leave I2C 0x51 untouched and
+	 * report the correct chip instead of programming the wrong LUT.
+	 * UX3320 host-programming is intentionally NOT implemented here.
+	 */
+	uint8_t pon_mode = detect_pon_mode();
+	if (cfg.olt_bob > 0 && pon_mode == ZTE_PON_MODE_GPON) {
+		int efd = bosa_i2c_open(bus);
+		if (efd >= 0) {
+			(void)bosa_read(efd, bus, 0x51U, 0x60U, a2_60, 10U);
+			bosa_i2c_close(efd);
+		}
+		int cm = cfg.cfg_mnt_idx >= 0 ? cfg.cfg_mnt_idx : 0;
+		write_calib_state_file("already_calibrated", "UX3320", "eeprom",
+				       mounts[cm].part_idx, mounts[cm].part_name,
+				       "oem-dual-bosa/gpon-side",
+				       req_mode, false,
+				       bus, 0, apd_head, a2_60, true);
+		goto out_cleanup;
+	}
 
 	/* 2. EEPROM self-load mode (`*_MCU_MODE == 0` -> skip host LUT writes) */
 	const char *eeprom_chip = NULL;

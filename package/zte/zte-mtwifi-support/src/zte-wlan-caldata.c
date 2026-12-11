@@ -11,6 +11,10 @@
  *     0xa0000 B across COMPR_NONE / COMPR_ZERO / COMPR_RTIME / COMPR_ZLIB
  *     inode fragments), verified with JFFS2 CRC32 (init=0, no final XOR) so
  *     obsolete or corrupt flash nodes are deterministically skipped.
+ *  3. JFFS2 file "MT7916_EEPROM_bak.bin" inside the read-only "parameter
+ *     tags" MTD (e.g. CMDC DCMG150, whose stock "wlan" partition was folded
+ *     into the shared UBI).  The full-MTD scan locates it as a known
+ *     factory filename when no dedicated "wlan" MTD exists.
  */
 
 #include <dirent.h>
@@ -576,13 +580,30 @@ static int extract_caldata(const uint8_t *part_buf, size_t part_len,
 			return -1;
 		memcpy(cal_buf, part_buf, cal_len);
 	} else {
-		/* Case 2: Read-only JFFS2 extraction with CRC32 validation */
+		/* Case 2: Read-only JFFS2 extraction with CRC32 validation.
+		 * Try the requested name first, then the known factory names.
+		 * CMDC DCMG150 keeps the per-device MT7916 EEPROM as
+		 * "MT7916_EEPROM_bak.bin" in the read-only "parameter tags"
+		 * MTD (its stock "wlan" partition was folded into UBI).  The
+		 * full-MTD scan reaches that partition, so include the backup
+		 * filename here; otherwise the scan sees the JFFS2 signature
+		 * but never extracts a file. */
+		static const char * const cal_names[] = {
+			"MT7916_EEPROM.bin",
+			"MT7916_EEPROM_bak.bin",
+			"MT7916_EEPROM_BAK.bin",
+			"MT7916_eeprom.bin",
+		};
+		size_t i;
+
 		cal_buf = extract_jffs2_file(part_buf, part_len, jffs2_name,
 					     &cal_len);
-		if (!cal_buf && strcmp(jffs2_name, "MT7916_EEPROM.bin") != 0)
+		for (i = 0; !cal_buf && i < sizeof(cal_names) / sizeof(cal_names[0]); i++) {
+			if (strcmp(jffs2_name, cal_names[i]) == 0)
+				continue;
 			cal_buf = extract_jffs2_file(part_buf, part_len,
-						     "MT7916_EEPROM.bin",
-						     &cal_len);
+						     cal_names[i], &cal_len);
+		}
 	}
 
 	if (!cal_buf || cal_len < 4096 || !is_mtk_eeprom_magic(cal_buf, cal_len)) {

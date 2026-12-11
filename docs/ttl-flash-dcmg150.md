@@ -69,12 +69,12 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 | 分区名 | 起始偏移 | 大小 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `boot` | `0x00000000` | `2 MiB` | 原厂 U-Boot（RO） |
-| `others` | `0x04200000` | `5.75 MiB` | 含 `ZXICVID` SOFT VID `0x02080002`，决定 `zxboot` 配置节点（RO） |
-| `caldata` | `0x047c0000` | `256 KiB` | 存放 MT7916 EEPROM，`sysupgrade` 写入，UBI 之外（RW） |
+| `others` | `0x04200000` | `6 MiB` | 原样保留，含 `ZXICVID` SOFT VID `0x02080002`（决定 `zxboot` 配置节点）与尾部 `PerformanceTest` profile 字符串（RO） |
 | `parameter tags` | `0x04800000` | `4 MiB` | MAC / SN / 出厂参数（RO） |
 | `security_plugin` | `0x0e500000` | `16 MiB` | 原厂安全插件（RO） |
 | `GN25L95_datas` | `0x0f500000` | `1 MiB` | 光模块校准数据（RO） |
-| *(未描述)* | `0x0f600000` | `10 MiB` | 原厂分区表未列出，**保持原样，不要写入** |
+| `caldata` | `0x0f600000` | `256 KiB` | 原厂分区表未列出的尾部空白区，存放 MT7916 EEPROM，`sysupgrade` 写入（RW） |
+| *(未描述)* | `0x0f640000` | `9.75 MiB` | 尾部剩余空间，保持原样，不要写入 |
 
 原厂 `whole` 分区是全片别名，不是可用 MTD 描述；U-Boot `mtdparts` 中的名字与 Linux DTS 并不一一对应，**严禁跨机型套用擦写命令**。
 
@@ -99,8 +99,9 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 - `/lib/firmware/mediatek/mt7916_eeprom.bin`
 - `/lib/firmware/MT7916_EEPROM.bin`（完整 EEPROM）
 
-为彻底摆脱 `-n` 与 UBI 覆盖问题，固件从 `others` 尾部划出 `caldata`（`256 KiB @ 0x047c0000`，U-Boot 不读取该区间）：
+为彻底摆脱 `-n` 与 UBI 覆盖问题，固件使用原厂分区表未列出的尾部区域作为 `caldata`（`256 KiB @ 0x0f600000`）：
 
+- 该区域在所有原厂分区之外，U-Boot 与 sysupgrade 都不会读取或擦写；`others` 保持原厂完整 6 MiB，**回刷原厂固件时所有原厂分区不变**；
 - `sysupgrade` 前把当前可用的 4 KiB EEPROM 写入 `/dev/mtd` 的 `caldata` 分区；
 - preinit 优先从 `caldata` 读取并 stage 给 mt76，缺失时才回退到 `/etc/caldata/` 或 MTD 扫描；
 - 由于 `caldata` 不属于 UBI/kernel/boot，`sysupgrade -n` 不会擦除它。

@@ -43,11 +43,14 @@
  *  - ubiconcat1 @ 0x04c00000 (153 MiB, usercfg..plugin_data);
  *  - concatenated "ubi" = 185 MiB (0xb900000), linux,ubi hosting
  *    ubi0:rootfs + ubi0:rootfs_data via sysupgrade-tar;
- *  - boot/parameter tags/security_plugin/GN25L95_datas kept read-only;
- *  - others @ 0x04200000 (5.75 MiB, read-only) keeps the stock profile area;
- *  - caldata @ 0x047c0000 (256 KiB, writable) stores the MT7916 EEPROM
- *    outside UBI/kernel, so sysupgrade -n cannot destroy it;
- *  - the trailing 10 MiB above 0x0f600000 is left untouched.
+ *  - boot/others/parameter tags/security_plugin/GN25L95_datas kept
+ *    read-only and at their stock sizes/offsets (others keeps its full
+ *    6 MiB, including the stock PerformanceTest profile string);
+ *  - caldata @ 0x0f600000 (256 KiB, writable) stores the MT7916 EEPROM in
+ *    the stock-unlisted trailing region, outside UBI/kernel and outside
+ *    every OEM partition, so sysupgrade -n cannot destroy it and an OEM
+ *    firmware reflash sees all of its own partitions unchanged;
+ *  - the remaining trailing ~9.75 MiB above caldata is left untouched.
  */
 
 /dts-v1/;
@@ -286,16 +289,8 @@
 
 			partition@4200000 {
 				label = "others";
-				reg = <0x04200000 0x005c0000>;
+				reg = <0x04200000 0x00600000>;
 				read-only;
-			};
-
-			/* MT7916 EEPROM/caldata, outside UBI and kernel1.  U-Boot only
-			 * reads the first 4 KiB of OEM "others", so carving its tail
-			 * does not affect zxboot profile parsing. */
-			partition@47c0000 {
-				label = "caldata";
-				reg = <0x047c0000 0x00040000>;
 			};
 
 			partition@4800000 {
@@ -322,6 +317,15 @@
 				label = "GN25L95_datas";
 				reg = <0x0f500000 0x00100000>;
 				read-only;
+			};
+
+			/* Stock-unlisted trailing region.  Holds the MT7916 EEPROM
+			 * outside UBI/kernel and outside every OEM partition, so
+			 * sysupgrade -n cannot destroy it and an OEM reflash sees
+			 * all stock partitions unchanged. */
+			partition@f600000 {
+				label = "caldata";
+				reg = <0x0f600000 0x00040000>;
 			};
 		};
 	};

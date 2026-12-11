@@ -56,7 +56,9 @@ zte_zx_force_caldata_backup() {
 	rm -rf "$root" "$list" "$tmp_tar" "$raw_tar" 2>/dev/null || true
 	mkdir -p "$root/etc/caldata" || return 0
 
-	for f in /etc/caldata/* /tmp/zte-mtwifi/*; do
+	for f in /etc/caldata/* /tmp/zte-mtwifi/* \
+		 /lib/firmware/mediatek/mt7916_eeprom.bin \
+		 /lib/firmware/mt7916_eeprom.bin /rom/etc/caldata/*; do
 		[ -f "$f" ] && [ -s "$f" ] || continue
 		rel="etc/caldata/${f##*/}"
 		[ -e "$root/$rel" ] && continue

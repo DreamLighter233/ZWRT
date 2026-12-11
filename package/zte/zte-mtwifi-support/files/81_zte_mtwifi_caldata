@@ -142,6 +142,25 @@ zte_mtwifi_stage_caldata() {
 		dd if="$persist_full" of="$stage_mt76" bs=4096 count=1 2>/dev/null && have_mt76=1
 	fi
 
+	# Fall back to any EEPROM already staged in firmware (e.g. a generic
+	# fallback installed by the user or a previous boot).  Without this,
+	# reboots after a factory caldata MTD was destroyed lose Wi-Fi again.
+	if [ "$have_full" -eq 0 ]; then
+		for f in /lib/firmware/MT7916_EEPROM.bin /lib/firmware/e2p/MT7916_EEPROM.bin; do
+			zte_mtwifi_valid_eeprom "$f" || continue
+			cp -f "$f" "$stage" 2>/dev/null && have_full=1 && break
+		done
+	fi
+	if [ "$have_mt76" -eq 0 ]; then
+		for f in /lib/firmware/mediatek/mt7916_eeprom.bin /lib/firmware/mt7916_eeprom.bin; do
+			zte_mtwifi_valid_eeprom "$f" || continue
+			cp -f "$f" "$stage_mt76" 2>/dev/null && have_mt76=1 && break
+		done
+	fi
+	if [ "$have_full" -eq 1 ] && [ "$have_mt76" -eq 0 ]; then
+		dd if="$stage" of="$stage_mt76" bs=4096 count=1 2>/dev/null && have_mt76=1
+	fi
+
 	if [ "$have_full" -eq 0 ] || [ "$have_mt76" -eq 0 ]; then
 		/usr/sbin/zte-wlan-caldata -o "$stage" -e "$stage_mt76" >/dev/null 2>&1 || {
 			[ "$have_mt76" -eq 1 ] || return 0

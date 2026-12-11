@@ -69,7 +69,8 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 | 分区名 | 起始偏移 | 大小 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `boot` | `0x00000000` | `2 MiB` | 原厂 U-Boot（RO） |
-| `others` | `0x04200000` | `6 MiB` | 含 `ZXICVID` SOFT VID `0x02080002`，决定 `zxboot` 配置节点（RO） |
+| `others` | `0x04200000` | `5.75 MiB` | 含 `ZXICVID` SOFT VID `0x02080002`，决定 `zxboot` 配置节点（RO） |
+| `caldata` | `0x047c0000` | `256 KiB` | 存放 MT7916 EEPROM，`sysupgrade` 写入，UBI 之外（RW） |
 | `parameter tags` | `0x04800000` | `4 MiB` | MAC / SN / 出厂参数（RO） |
 | `security_plugin` | `0x0e500000` | `16 MiB` | 原厂安全插件（RO） |
 | `GN25L95_datas` | `0x0f500000` | `1 MiB` | 光模块校准数据（RO） |
@@ -97,6 +98,12 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 - `/lib/firmware/mt7916_eeprom.bin`（4 KiB，mt76 使用）
 - `/lib/firmware/mediatek/mt7916_eeprom.bin`
 - `/lib/firmware/MT7916_EEPROM.bin`（完整 EEPROM）
+
+为彻底摆脱 `-n` 与 UBI 覆盖问题，固件从 `others` 尾部划出 `caldata`（`256 KiB @ 0x047c0000`，U-Boot 不读取该区间）：
+
+- `sysupgrade` 前把当前可用的 4 KiB EEPROM 写入 `/dev/mtd` 的 `caldata` 分区；
+- preinit 优先从 `caldata` 读取并 stage 给 mt76，缺失时才回退到 `/etc/caldata/` 或 MTD 扫描；
+- 由于 `caldata` 不属于 UBI/kernel/boot，`sysupgrade -n` 不会擦除它。
 
 若 `iw dev` 为空且内核日志出现 `eeprom load fail`，确认 `/tmp/zte-mtwifi/` 下已有提取文件，并检查 `dmesg | grep zte-wlan-caldata`。
 

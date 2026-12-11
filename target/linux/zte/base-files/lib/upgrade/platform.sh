@@ -41,6 +41,67 @@ zte_zx_has_pcie_wifi() {
 	return 1
 }
 
+zte_zx_caldata_dev() {
+	local mtd
+	[ -r /proc/mtd ] || return 1
+	mtd="$(sed -n 's/^\(mtd[0-9]*\):.*"caldata".*$/\1/p' /proc/mtd 2>/dev/null | head -1)"
+	[ -n "$mtd" ] || return 1
+	[ -c "/dev/$mtd" ] || return 1
+	echo "/dev/$mtd"
+}
+
+zte_zx_valid_caldata_file() {
+	local f="$1"
+	[ -f "$f" ] && [ -s "$f" ] || return 1
+	[ "$(wc -c < "$f" 2>/dev/null)" -ge 4096 ] 2>/dev/null || return 1
+	[ "$(dd if="$f" bs=1 skip=1 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')" = "79" ]
+}
+
+# Store a 4 KiB MT7916 EEPROM in the dedicated "caldata" MTD partition.  It
+# sits outside UBI/kernel1, so sysupgrade (including -n) cannot erase it.
+zte_zx_write_caldata_mtd() {
+	local dev src cur tmp
+	dev="$(zte_zx_caldata_dev)" || return 0
+	command -v flash_erase >/dev/null 2>&1 || return 0
+	command -v nandwrite >/dev/null 2>&1 || return 0
+
+	for src in /etc/caldata/mt7916_eeprom.bin \
+		/tmp/zte-mtwifi/mt7916_eeprom.bin \
+		/lib/firmware/mediatek/mt7916_eeprom.bin \
+		/lib/firmware/mt7916_eeprom.bin; do
+		zte_zx_valid_caldata_file "$src" && break
+	done
+
+	tmp="/tmp/zte-caldata-write.$$"
+	if ! zte_zx_valid_caldata_file "$src"; then
+		/usr/sbin/zte-wlan-caldata -o /dev/null -e "$tmp" >/dev/null 2>&1 || {
+			rm -f "$tmp"
+			return 0
+		}
+		src="$tmp"
+	fi
+
+	dd if="$src" of="$tmp.4k" bs=4096 count=1 2>/dev/null || {
+		rm -f "$tmp" "$tmp.4k"
+		return 0
+	}
+	dd if="$dev" of="$tmp.cur" bs=4096 count=1 2>/dev/null || true
+	cmp -s "$tmp.4k" "$tmp.cur" && {
+		rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+		return 0
+	}
+	flash_erase "$dev" 0 1 >/dev/null 2>&1 || {
+		rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+		return 0
+	}
+	nandwrite -p "$dev" "$tmp.4k" >/dev/null 2>&1 || {
+		rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+		return 0
+	}
+	v "Stored MT7916 EEPROM in dedicated caldata MTD ($dev)"
+	rm -f "$tmp" "$tmp.4k" "$tmp.cur"
+}
+
 # sysupgrade -n drops the normal config tar. Force a minimal backup containing
 # the persisted MT7916 EEPROM into the same /tmp/sysupgrade.tgz so nand.sh's
 # nand_do_restore_config() still seeds it into rootfs_data and firstboot can
@@ -114,6 +175,7 @@ zte_zx_force_caldata_backup() {
 
 platform_pre_upgrade() {
 	zte_zx_force_caldata_backup
+	zte_zx_write_caldata_mtd
 }
 
 zte_le32() {

@@ -117,7 +117,7 @@ zte_mtwifi_stage_caldata() {
 	local persist_dir="/etc/caldata"
 	local persist_full="$persist_dir/MT7916_EEPROM.bin"
 	local persist_mt76="$persist_dir/mt7916_eeprom.bin"
-	local sz_hex have_full=0 have_mt76=0
+	local sz_hex have_full=0 have_mt76=0 caldev
 
 	zte_mtwifi_has_pcie_wifi || return 0
 	[ -x /usr/sbin/zte-wlan-caldata ] || return 0
@@ -129,13 +129,19 @@ zte_mtwifi_stage_caldata() {
 
 	mkdir -p /tmp/zte-mtwifi "$persist_dir" /lib/firmware/e2p /lib/firmware/mediatek /etc/wireless/mt7916
 
-	# Restore from the sysupgrade backup copy first.  This survives both a
-	# normal sysupgrade and sysupgrade -n even when the stock caldata MTD has
-	# been destroyed by UBI formatting.
+	# Authoritative copy: a dedicated "caldata" MTD written by sysupgrade.
+	# It lives outside UBI/kernel1, so sysupgrade -n cannot destroy it.
+	caldev="$(sed -n 's/^\(mtd[0-9]*\):.*"caldata".*$/\/dev\/\1/p' /proc/mtd 2>/dev/null | head -1)"
+	if [ -n "$caldev" ] && [ -r "$caldev" ]; then
+		dd if="$caldev" of="$stage_mt76" bs=4096 count=1 2>/dev/null
+		zte_mtwifi_valid_eeprom "$stage_mt76" && have_mt76=1
+	fi
+
+	# Restore from the sysupgrade backup copy when the MTD has no valid copy.
 	if zte_mtwifi_valid_eeprom "$persist_full"; then
 		cp -f "$persist_full" "$stage" 2>/dev/null && have_full=1
 	fi
-	if zte_mtwifi_valid_eeprom "$persist_mt76"; then
+	if [ "$have_mt76" -eq 0 ] && zte_mtwifi_valid_eeprom "$persist_mt76"; then
 		cp -f "$persist_mt76" "$stage_mt76" 2>/dev/null && have_mt76=1
 	fi
 	if [ "$have_full" -eq 1 ] && [ "$have_mt76" -eq 0 ]; then
@@ -174,6 +180,17 @@ zte_mtwifi_stage_caldata() {
 	fi
 	if ! cmp -s "$stage_mt76" "$persist_mt76"; then
 		cp -f "$stage_mt76" "$persist_mt76" 2>/dev/null && sync
+	fi
+
+	# Seed the dedicated caldata MTD on first boot if it is still empty.
+	if [ "$have_mt76" -eq 1 ] && [ -n "$caldev" ] && [ -w "$caldev" ]; then
+		cur="/tmp/zte-caldata-cur.$$"
+		dd if="$caldev" of="$cur" bs=4096 count=1 2>/dev/null
+		if ! zte_mtwifi_valid_eeprom "$cur"; then
+			/usr/sbin/flash_erase "$caldev" 0 1 >/dev/null 2>&1 && \
+			/usr/sbin/nandwrite -p "$caldev" "$stage_mt76" >/dev/null 2>&1
+		fi
+		rm -f "$cur"
 	fi
 
 	# Stage full EEPROM/precal blob for mtkfeeds mtwifi (mt_wifi)

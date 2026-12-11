@@ -247,8 +247,25 @@
 	};
 };
 
+/*
+ * Upstream PON ONU. DCMG150 is deployed on a pure 1490/1310 nm GPON OLT,
+ * so the ONU must run the GPON (2.488G/1.244G) SerDes profile. Without the
+ * A0 hint the driver picks the generic "oem-gpon" sequence whose 500 ms PLL
+ * wait is too short for this board: RX optical power is present (~-11.8 dBm)
+ * but the CDR never locks (LOS=1 CDR=0, ONU stuck in O1, TX dark).
+ *
+ * zte,gpon-serdes-a0 selects the "dt-gpon-a0" sequence used by the sibling
+ * G7715V5 combo-PON board: it writes the OEM GPON profile with register 40
+ * set to 0x55555555 (the stock value) and waits 2 s for PLL/CDR lock. The
+ * value is the stock profile default, not a BOSA-specific magic number.
+ * keep-txp-gpio-mux / defer-tx-until-configured keep the laser off until SN
+ * and calibration are ready, matching the G7715V5 GPON bring-up.
+ */
 &pon_port {
 	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+	zte,keep-txp-gpio-mux;
+	zte,defer-tx-until-configured;
+	zte,gpon-serdes-a0 = <0x55555555>;
 };
 
 /*

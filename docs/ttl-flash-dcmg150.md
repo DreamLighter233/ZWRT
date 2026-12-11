@@ -1,0 +1,112 @@
+# CMDC DCMG150 TTL 刷机教程
+
+- **适用机型**：CMDC DCMG150（Combo PON + MT7916 Wi-Fi 6 网关）— **测试 / 未实机验证**
+- **Target Profile**：`cmdc_dcmg150`
+- **硬件规格**：`ZX279133`（双核 A53 @ 1 GHz）、512 MiB DDR、256 MiB 并行 Denali NAND（Toshiba `TC58BVG1S3HTA00`，128 KiB 擦除块 / 2 KiB 页 / 64 B OOB，ECC step 512 / 4 bit）、Combo PON（默认 XG-PON）+ 1× 2.5G (`RTL8226`/`RTL8221B`) + 3× 1G + 16-bit 面板移位 LED + MT7916 Wi-Fi 6
+- **引导特点**：**`zxboot-ubi` 零环境变量修改方案**。原厂 `zxboot` 读取 `others+0x400000` 的 `ZXICVID`（SOFT VID）拼出 `#conf@<id>` 选中纯 FIT 配置节点。本机实测 `ZXIC SOFT VID: 0x02080002`（U-Boot 同时打印 `get board_info_id by fdt, the phy_id is 0x2080002`），FIT 内已生成 `conf@02080002` / `conf@2080002` 及 `conf@133` 回退节点。
+
+> [!NOTE]
+> DCMG150 的 PON 与无线部分与 ZTE G7615AV5 同构（Combo PON + MT7916），但 **2.5G 硬件走 HX5-9saLite / Skyworth SK-D840N 的接法**：Realtek RTL8226/RTL8221B 位于 **MDIO1 PHY5**，直连 XMAC0/XPCS0 的 2500BASE-X，**没有 ZX279201A 伴随桥**。直接刷 G7615AV5 固件会因内核在 SSP0 上寻找不存在的伴随桥、在 MDIO0 地址 1 上寻找 PHY 而导致 2.5G 口不可用。本 profile 已按此差异修正 DTS。
+
+---
+
+## 一、所需固件文件
+
+| 用途 | 文件名 |
+| :--- | :--- |
+| **1. 内存引导包**（放进 TFTP 目录） | `immortalwrt-zte-zx279133-cmdc_dcmg150-initramfs.itb` |
+| **2. 正式持久化包**（在内存版中刷入） | `immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin` |
+
+---
+
+## 二、硬件连接与网络准备
+
+1. **TTL 串口接线**：`3.3V` USB-TTL（严禁接 `VCC`），参数 **`115200 8N1`**，流控 `None`。
+2. **电脑网络配置**：静态 IP `192.168.1.100/24`（网关 `192.168.1.1`），启动 TFTP 服务端并放行 UDP 69 端口。
+3. **网口连接**：使用网线连接电脑与光猫 2.5G 网口；若 U-Boot 下该口无响应，可依次尝试其他 LAN 口。
+
+> [!NOTE]
+> 仓库暂未收录 DCMG150 专属的主板 UART 丝印照片与中断键位实录。登录横幅为 `U-Boot 2021.01 (May 06 2026 - 09:24:01 +0800), Build: jenkins-FTTR-dcmgxxx_2441135-50919-2`；如中断键位不同，可尝试通电连按回车 / 空格 / `Ctrl+C` 并结合 `printenv` 确认默认网口与 IP。
+
+---
+
+## 三、TTL + TFTP 刷机步骤
+
+### 第 1 步：中断进入 U-Boot 并 TFTP 引导内存版
+
+进入 U-Boot 提示符后，确认或临时设置 IP（无需 `saveenv`），加载 `initramfs.itb`：
+
+```text
+setenv ipaddr 192.168.1.1
+setenv serverip 192.168.1.100
+tftpboot 0x88000000 immortalwrt-zte-zx279133-cmdc_dcmg150-initramfs.itb
+bootm 0x88000000
+```
+
+*(注：`bootm 0x88000000` 命中 FIT 默认配置节点，各节点内核/设备树完全相同，任意 SOFT VID 的机器均可引导；若需显式指定，可按开机日志中的 `ZXIC SOFT VID` 拼 `#conf@%08x`，本机为 `bootm 0x88000000#conf@02080002`。)*
+
+### 第 2 步：备份原厂只读与校准分区
+
+进入内存版 ImmortalWrt（`http://192.168.1.1`，`root` 无密码）后，先用 `cat /proc/mtd` 核对分区，并备份 `boot`、`others`、`parameter tags`、`security_plugin`、`GN25L95_datas`。
+
+> [!WARNING]
+> 本批 NAND 已发现坏块 `1536` / `1537`（`0x00c00000` / `0x00c020000`，落在原厂 `plugin_data` 内，已被回收进 UBI）。UBI 会自动标记并跳过坏块，但刷机前仍建议完整备份，且**不要**手工擦除这两个块。
+
+### 第 3 步：刷入正式持久化固件
+
+通过 LuCI（**系统 → 备份与升级**，取消勾选“保留配置”）或命令行刷写：
+
+```bash
+sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
+```
+
+升级脚本自动写入 `kernel1`（`32 MiB @ 0x02200000`）并建立 `185 MiB` 跨段拼接 UBI（`ubiconcat0` `32M @ 0x00200000` + `ubiconcat1` `153M @ 0x04c00000`）。重启后串口出现 `search kernel0 image failed` 属正常现象，原厂 `zxboot` 会自动从 `kernel1` 启动正式系统。
+
+---
+
+## 四、防变砖红线（严禁擦除的只读分区）
+
+| 分区名 | 起始偏移 | 大小 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `boot` | `0x00000000` | `2 MiB` | 原厂 U-Boot（RO） |
+| `others` | `0x04200000` | `6 MiB` | 原样保留，含 `ZXICVID` SOFT VID `0x02080002`（决定 `zxboot` 配置节点）与尾部 `PerformanceTest` profile 字符串（RO） |
+| `parameter tags` | `0x04800000` | `4 MiB` | MAC / SN / 出厂参数（RO） |
+| `security_plugin` | `0x0e500000` | `16 MiB` | 原厂安全插件（RO） |
+| `GN25L95_datas` | `0x0f500000` | `1 MiB` | 光模块校准数据（RO） |
+| `caldata` | `0x0f600000` | `256 KiB` | 原厂分区表未列出的尾部空白区，存放 MT7916 EEPROM，`sysupgrade` 写入（RW） |
+| *(未描述)* | `0x0f640000` | `9.75 MiB` | 尾部剩余空间，保持原样，不要写入 |
+
+原厂 `whole` 分区是全片别名，不是可用 MTD 描述；U-Boot `mtdparts` 中的名字与 Linux DTS 并不一一对应，**严禁跨机型套用擦写命令**。
+
+---
+
+## 五、2.5G 口排障要点
+
+若刷机后 2.5G 口不亮 / 无链路，按以下顺序核对：
+
+1. 确认加载的是本 profile 的 DTS：`cat /proc/device-tree/model` 应为 `CMDC DCMG150`。
+2. 确认 PHY 在 MDIO1 地址 5：`ls /sys/bus/mdio_bus/devices/` 应出现 `14f02000:05`，且 `/sys/class/net/lan1` 存在。
+3. 确认没有伴随桥残留：`dmesg | grep zx279201` 应无输出；`&nppt` 的 `phy-mode` 应为 `2500base-x` 而非 `10gbase-r`。
+4. 若以上都对但链路仍不上，检查 U-Boot 是否报告过 `mdio_8226_id is 1`；若报告的是其他值（例如 `0`），说明这批硬件用了 MDIO0 的 PHY1，需要换回 G7615AV5 网络模板，请反馈日志以便调整。
+
+---
+
+## 六、Wi-Fi 6（mt76）校准数据说明
+
+本 profile 默认使用开源 `mt76`（`kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl`）。DCMG150 没有独立的 `wlan` MTD：原厂 `wlan` 分区（`0x05800000`，4 MiB）被折叠进 `ubiconcat1`，原厂 EEPROM 另有一份 `MT7916_EEPROM_bak.bin` 备份在只读的 `parameter tags` 分区。`zte-wlan-caldata` 由 firmware hotplug（`11-mt7916-caldata`）在 mt76 请求 EEPROM 时**只读触发**：先查 `wlan` MTD，找不到则全 MTD 扫描，按 MT7916 EEPROM magic / JFFS2 节点校验并从 `caldata`/`parameter tags` 提取本机校准数据，生成：
+
+- `/lib/firmware/mt7916_eeprom.bin`（4 KiB，mt76 使用）
+- `/lib/firmware/mediatek/mt7916_eeprom.bin`
+- `/lib/firmware/MT7916_EEPROM.bin`（完整 EEPROM）
+
+为彻底摆脱 `-n` 与 UBI 覆盖问题，固件使用原厂分区表未列出的尾部区域作为 `caldata`（`256 KiB @ 0x0f600000`）：
+
+- 该区域在所有原厂分区之外，U-Boot 与 sysupgrade 都不会读取或擦写；`others` 保持原厂完整 6 MiB，**回刷原厂固件时所有原厂分区不变**；
+- `sysupgrade` 前把当前可用的 4 KiB EEPROM 写入 `/dev/mtd` 的 `caldata` 分区；
+- 提取时优先从 `wlan` MTD 读取，缺失时全 MTD 扫描命中 `caldata` 或 `parameter tags` 的 `MT7916_EEPROM_bak.bin`；
+- 由于 `caldata` 不属于 UBI/kernel/boot，`sysupgrade -n` 不会擦除它。
+
+若 `iw dev` 为空且内核日志出现 `eeprom load fail`，确认 `/tmp/zte-wlan/` 下已有提取文件，并检查 `dmesg | grep zte-wlan-caldata`。
+
+> [!WARNING]
+> 正式 `sysupgrade` 会格式化 `ubiconcat0 + ubiconcat1` 上的共享 UBI，覆盖折叠在 `ubiconcat1` 内的原厂 `wlan` 校准数据。首次用 `initramfs.itb` 启动后，请先把 `/tmp/zte-mtwifi/MT7916_EEPROM.bin` 拷到电脑备份；刷入正式系统后若证书需要，再将该文件放回 `/lib/firmware/e2p/MT7916_EEPROM.bin` 与 `/lib/firmware/mediatek/mt7916_eeprom.bin`。

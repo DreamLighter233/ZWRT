@@ -220,6 +220,23 @@
 };
 
 /*
+ * p0-13 (gpio0.14, global 526) is the stock DCMG150 sw_gpio that selects
+ * the auxiliary GPON BOSA optical path. The inherited xgpon-onu.dtsi
+ * &pwm_pins claims p0-13 for the CPU PWM regulator, so the strict pinmux
+ * controller rejects the PON driver's gpon-mux-gpios request with -EINVAL
+ * and the whole zx279133-pon probe fails (no /dev/zte-pon).
+ *
+ * The stock DCMG150 DTB has regulator@cpu (vcc0v8_a53) status="disabled" --
+ * this board does not use PWM CPU voltage scaling, so p0-13 is free for the
+ * optical MUX. Drop p0-13 from pwm_pins; keep p0-9 (unused by this board's
+ * i2c-pon, which sits on p0-6/p0-7). Mirrors how other ONU boards trim
+ * pwm_pins to release shared pads.
+ */
+&pwm_pins {
+	pins = "p0-9";
+};
+
+/*
  * 2.5G RJ45 port (HX5-9saLite wiring). A Realtek RTL8226 / RTL8221B C45 PHY
  * sits at MDIO1 address 5 and connects directly to XMAC0/XPCS0 2500BASE-X,
  * inheriting phy-mode = "2500base-x", pcs-handle = <&xpcs0> and the SerDes

@@ -1062,20 +1062,25 @@ static int program_gn28l95_ascii(int fd, int bus, const char *base_dir,
  * GN25L95 class, 1310 nm TX / 1490 nm RX) from its OEM calibration image
  * `GN25L95_datas/ZX279511.ini`.  This file uses the compact single-index
  * ASCII form (`A2__0="50"`, `BiasLUT__128="8"`, ...) written by the stock
- * ZXIC BSP, not the `A2__00__0` two-index UX3361 form.  Semtech GN25L95
- * register space is banked via 0x51:0x7f, so each section is written to its
- * OEM page in the same order bobtest uses for GN25L95:
+ * ZXIC BSP, not the `A2__00__0` two-index UX3361 form.  The ZX279511 is a
+ * GN25L95 / UX3360-class device: its register space is banked via 0x51:0x7f
+ * using the UX-style 0x80+ page numbers (NOT the GN28L95 0x02/0x04/0x05/0x06
+ * pages -- those pages are read-only on this chip and every write is lost).
+ * Its section names match program_ux_ini()'s ux60_secs exactly, so use that
+ * same OEM page layout:
  *
- *   [A2]       -> Page 0x02, regs 0x00..0x7a  (A2 lower incl. 0x6e TX control)
- *   [BiasLUT]  -> Page 0x04, regs 0x80..0xe8
- *   [MODLUT]   -> Page 0x05, regs 0x80..0xe8
- *   [APDLUT]   -> Page 0x06, regs 0x80..0xe8
- *   [A2_LUT3]  -> Page 0x02, regs 0x80..0xf2  (A2 table 2 / LUT3)
+ *   [A2]       -> Page 0x80, regs 0x00..0x7a  (A2 lower incl. 0x6e TX control)
+ *   [BiasLUT]  -> Page 0x81, regs 0x80..0xe8
+ *   [MODLUT]   -> Page 0x82, regs 0x80..0xe8
+ *   [APDLUT]   -> Page 0x83, regs 0x80..0xe8
+ *   [A2_LUT3]  -> Page 0x84, regs 0x80..0xf2  (A2 table 2 / LUT3)
  *
- * Reg 0x7f is the page-select register itself and must never be overwritten
- * with calibration data.  After programming, release A2h 0x51:0x6e BIT(6)
- * (Soft TX Disable) with a short pulse and leave the device parked on Page
- * 0x00 so DDM reads return the GPON BOSA's live analog values.
+ * As with program_ux_ini(), the LUT banks are write-protected until table
+ * write mode is entered by setting Page 0x80 reg 0xb7 BIT(0); A2_Table80h is
+ * written last and restores 0xb7.  Reg 0x7f is the page-select register and
+ * must never be overwritten with calibration data.  After programming,
+ * release A2h 0x51:0x6e BIT(6) (Soft TX Disable) with a short pulse and leave
+ * the device parked on Page 0x80 so DDM reads return live analog values.
  */
 static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 				uint32_t *wrote_out,
@@ -1087,13 +1092,25 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 		uint8_t start_reg;
 		uint8_t end_reg;
 	} secs[] = {
-		{ "A2",      0x02U, 0x00U, 0x7aU },
-		{ "BiasLUT", 0x04U, 0x80U, 0xe8U },
-		{ "MODLUT",  0x05U, 0x80U, 0xe8U },
-		{ "APDLUT",  0x06U, 0x80U, 0xe8U },
-		{ "A2_LUT3", 0x02U, 0x80U, 0xf2U },
+		{ "A2",      0x80U, 0x00U, 0x7aU },
+		{ "BiasLUT", 0x81U, 0x80U, 0xe8U },
+		{ "MODLUT",  0x82U, 0x80U, 0xe8U },
+		{ "APDLUT",  0x83U, 0x80U, 0xe8U },
+		{ "A2_LUT3", 0x84U, 0x80U, 0xf2U },
 	};
+	/* Step 1: unlock the 0x51 register writes. */
 	int rc = bosa_unlock_ff(fd, bus);
+
+	/* Step 2: enter table write mode -- without this BIT(0) the LUT banks
+	 * (pages 0x81..0x86) are write-protected and silently read back 0xff. */
+	if (!rc)
+		rc = bosa_select_page(fd, bus, 0x80U, 5000U);
+	if (!rc) {
+		uint8_t b7 = 0;
+		(void)bosa_read(fd, bus, 0x51U, 0xb7U, &b7, 1U);
+		rc = bosa_write_delay(fd, bus, 0x51U, 0xb7U,
+				      (uint8_t)(b7 | 0x01U), 5000U, NULL);
+	}
 
 	for (size_t i = 0; i < sizeof(secs) / sizeof(secs[0]) && !rc; i++) {
 		uint8_t vals[256];
@@ -1111,7 +1128,7 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 			rc = bosa_write_delay(fd, bus, 0x51U, (uint8_t)r,
 					      vals[r], 3000U, wrote_out);
 		}
-		if (!rc && secs[i].page == 0x06U)
+		if (!rc && secs[i].page == 0x83U)
 			(void)bosa_read(fd, bus, 0x51U, 0xc0U, apd_head, 4U);
 	}
 
@@ -1123,11 +1140,15 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 	}
 
 	/* Release Soft TX Disable (A2h 0x6e BIT(6)) so the 1310 nm laser can
-	 * actually emit once the PON driver asserts gpon-txp-gpios. */
+	 * actually emit once the PON driver asserts gpon-txp-gpios.  Select the
+	 * A2 bank first so 0x6e is the real TX control register, then leave the
+	 * device parked on Page 0x80 (A2) so DDM 0x60..0x69 reads live values. */
+	if (!rc)
+		rc = bosa_select_page(fd, bus, 0x80U, 5000U);
 	if (!rc)
 		rc = ux_soft_tx_toggle(fd, bus);
 	if (!rc) {
-		(void)bosa_select_page(fd, bus, 0x00U, 10000U);
+		(void)bosa_select_page(fd, bus, 0x80U, 10000U);
 		(void)bosa_read(fd, bus, 0x51U, 0x60U, a2_60, 10U);
 	}
 	return rc;

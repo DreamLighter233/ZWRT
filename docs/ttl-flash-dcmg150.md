@@ -157,6 +157,29 @@ ZWRT 现场同项（方案 A 固件，`r0-5651166`）：
 - **仍有第二处缺口**：稳定停在 O2、PLOAM rx=0，对应前面"RX data in 无观测点"的缺口——下行帧/PLOAM 尚未进入。这已不属于同步判据问题，下一步应查 OLT 是否下发、以及 GPON 下行帧定界/接收数据通路（而非再改同步判据）。
 - 回退条件相应收窄：仅当确认 `0x10` 不是成功态时才回退；当前实测支持保留。
 
+#### 原厂 GPON 启动对照（2026-12-17，TTL 抓 U-Boot 2021.01 完整启动日志）
+
+为定位"O2 之后 PLOAM rx=0"的下行缺口，启动原厂固件（IP 变为 `192.168.150.1`），TTL 串口 115200，在 `Hit any key to stop autoboot` 中断进 U-Boot，用 `setenv bootargs ... rdinit=/bin/sh ...`（`zxboot` 内部会重写回 `rdinit=/sbin/init`，故未进 shell）配合 `zxboot` 抓到原厂 GPON 完整启动链。关键原始行：
+
+```
+UpModeInfo=0x00010008 / g_up_mode=0x8 / upmode=0x8 ponmode_auto_en=1
+enter gpon pon pll cfg / mode_xgpon_nsyn_cfg_133
+rx los =0 rx data in / cdr_lock_ready / pon serdes init succeed
+[zx_optical_init] g_xgpon_bus_id is 1
+GN28L95 ... chipname=0xFF / UX3361 ... chipname=UX33631   (bus 1 = XGPON 侧)
+uboot bob table 2 ... judge_reg=0xAA / found ZX279511 / select ZX279511 mode is MCU
+gpon_rxlos,xgpon_rxlos=1, 1 / set_bosa_mode is [gpon] / gpon gpio select / gpon bosa switch gpon
+```
+
+由此确认的硬件/模式事实（纠正若干早期误判）：
+
+- **GPON 侧 BOSA 只有 ZX279511（judge_reg=0xAA，MCU 模式）**；UX3361 与 GN28L95 挂在 bus 1（`g_xgpon_bus_id is 1`），属 **XGPON 侧**（2.5G），与 GPON 收光无关。即"GPON BOSA 不是 UX3361"得到原厂日志再次印证，不要按 UX3361 改 GPON 校准。
+- 原厂在 U-Boot SerDes 初始化阶段即打印 `rx los =0 rx data in`（PON 1490nm 下行已锁定），而 ZWRT 现场 SerDes `0xe4=0x01000706` 在 GPON/XGPON 两模式完全相同，判断为 POR 残留、不可当作真实收光依据。**原厂有真实 `rx data in`、ZWRT 无可靠观测点**，是下行数据面差异的直接证据。
+- 尾部 `rx los =1 no rx data in` 来自以太网侧 XMAC SerDes（`mode_eth_10gbase_r_cfg` 之后），不是 PON 侧，勿混淆。
+- U-Boot 阶段直接 `md.l` 读 PON MAC `0x19084000/0x19084014` 全为 0（PON MAC 时钟未开，读不到 FIFO/计数）；要读 GPON PLOAM RX FIFO `0x84094` 仍需进 Linux。原厂 telnet（23）时开时关、串口登录为 `zxic`（非 root，凭据未知，试 `Zte521` 返回 `Login incorrect`），Web（80）需登录——**读 FIFO 的决定性寄存器仍缺一个可用的原厂 shell 入口**。
+
+下一步两个方向（未执行，待定）：(a) 取得原厂 `zxic` 串口/telnet 凭据后进 Linux 读 `gmac_info` / PON stat / `0x84094`；(b) 回 ZWRT 在 `hw_regs` 补 `0x84094` + PLOAM 消息内容 + FIFO 非空累积计数后重编，区分"从未有帧"与"有帧未读出"。
+
 ---
 
 ## 六、2.5G 口排障要点

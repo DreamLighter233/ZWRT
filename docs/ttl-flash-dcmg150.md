@@ -178,7 +178,10 @@ gpon_rxlos,xgpon_rxlos=1, 1 / set_bosa_mode is [gpon] / gpon gpio select / gpon 
 - 尾部 `rx los =1 no rx data in` 来自以太网侧 XMAC SerDes（`mode_eth_10gbase_r_cfg` 之后），不是 PON 侧，勿混淆。
 - U-Boot 阶段直接 `md.l` 读 PON MAC `0x19084000/0x19084014` 全为 0（PON MAC 时钟未开，读不到 FIFO/计数）；要读 GPON PLOAM RX FIFO `0x84094` 仍需进 Linux。原厂 telnet（23）时开时关、串口登录为 `zxic`（非 root，凭据未知，试 `Zte521` 返回 `Login incorrect`），Web（80）需登录——**读 FIFO 的决定性寄存器仍缺一个可用的原厂 shell 入口**。
 
-下一步两个方向（未执行，待定）：(a) 取得原厂 `zxic` 串口/telnet 凭据后进 Linux 读 `gmac_info` / PON stat / `0x84094`；(b) 回 ZWRT 在 `hw_regs` 补 `0x84094` + PLOAM 消息内容 + FIFO 非空累积计数后重编，区分"从未有帧"与"有帧未读出"。
+> [!IMPORTANT]
+> 现场实为**两台独立的 DCMG150**：ZWRT 机（`192.168.1.1`，故障机，卡 O2）与原厂机（`192.168.150.1`，成功注册参照机），型号/硬件方案相同，差异纯在软件栈。本节 U-Boot 日志来自原厂机（含 `zx_sec_init`/`yt8821_init`/原厂 bootargs，无 OpenWrt 特征，已确认）。TTL 串口当前接在 ZWRT 机（r0-29a5685，免密 root shell）；ZWRT 机虽有 `/sbin/devmem`，但内核未编入 `/dev/mem`（`CONFIG_DEVMEM=n`），无法读物理寄存器，SSH 侧亦然。
+
+下一步两个方向（未执行，待定）：(a) 取得原厂机可用的 shell 入口（串口 `zxic` 凭据 / telnet 稳定开放 / Web 诊断），进 Linux 读 `gmac_info` / PON stat / `0x84094` 成功态；(b) 在 ZWRT 机 `hw_regs` 补 `0x84094` + PLOAM 消息内容 + FIFO 非空累积计数后重编，区分"从未有帧"与"有帧未读出"。两机对照时须确认 TTL 串口当前接的是哪一台（用 `/etc/banner` 或登录提示判断：原厂 `zxic login:`，ZWRT 免密 `root@ZWRT`）。
 
 ---
 

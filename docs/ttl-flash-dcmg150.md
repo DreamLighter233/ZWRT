@@ -80,7 +80,19 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 
 ---
 
-## 五、2.5G 口排障要点
+## 五、GPON 光模块校准数据说明
+
+原厂 GPON 注册成功路径（`UpModeInfo=0x10008`、`up_mode=0x8`）在辅助 BOSA 总线上保持 `ZX279511` 为 **MCU 模式**，并按以下顺序写校准数据：
+
+1. `GN25L95_datas/ZX279511.ini`：原厂日志 `g_total_data_count=686`。其中 A2 低半区 `0x00..0x7a`、高半区 `0x80..0xff`、Bias/MOD/APD LUT 各 105 字节、A2_LUT3 `0x80..0xdc` 共 93 字节实际写入；`0x7b..0x7f` 是密码/页选寄存器，不作为数据写。
+2. `GN28L95_datas/UX3326.ini`：只取 `UX3326C__00..27` 共 **40 字节**，写到同一 GPON BOSA 总线上的 `UX3326C`，7-bit I²C 地址 `0x60`（原厂工具使用 8-bit 地址 `0xc0`）。文件中后续 `UX3326__` 前缀的 16 行不属于原厂 `g_data_count=40` 路径，ZWRT 故意不写。
+3. 不要把 `UX3361.ini` 当作 GPON 侧校准源；`UX3361` 只用于 XG-PON 下行路径。
+
+ZWRT 的 `zte-pon-calibrate` 已在 GPON 模式下按上述路径写入。正常情况下 `/var/run/zte-pon-calib.state` 应显示 `calib_chip=ZX279511+UX3326`、`calib_bytes=699`（659 + 40）；若仍显示 `calib_chip=UX3361` 或 `calib_bytes=870`，说明没有走到辅助 GPON BOSA 总线。
+
+---
+
+## 六、2.5G 口排障要点
 
 若刷机后 2.5G 口不亮 / 无链路，按以下顺序核对：
 
@@ -91,7 +103,7 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 
 ---
 
-## 六、Wi-Fi 6（mt76）校准数据说明
+## 七、Wi-Fi 6（mt76）校准数据说明
 
 本 profile 默认使用开源 `mt76`（`kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl`）。DCMG150 没有独立的 `wlan` MTD：原厂 `wlan` 分区（`0x05800000`，4 MiB）被折叠进 `ubiconcat1`，原厂 EEPROM 另有一份 `MT7916_EEPROM_bak.bin` 备份在只读的 `parameter tags` 分区。`zte-wlan-caldata` 由 firmware hotplug（`11-mt7916-caldata`）在 mt76 请求 EEPROM 时**只读触发**：先查 `wlan` MTD，找不到则全 MTD 扫描，按 MT7916 EEPROM magic / JFFS2 节点校验并从 `caldata`/`parameter tags` 提取本机校准数据，生成：
 

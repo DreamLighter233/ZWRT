@@ -182,6 +182,12 @@
 	 * UX3361.  U-Boot already reports "found ZX279511" + multi_bosa_en=1,
 	 * so both BOSAs are populated; only ZWRT's I2C binding was missing.
 	 *
+	 * The stock GPON success path calibrates ZX279511 at 7-bit 0x51 and
+	 * its paired UX3326C at 7-bit 0x60 (OEM 8-bit 0xc0) on this bus:
+	 * 686 entries from GN25L95_datas/ZX279511.ini plus the first 40
+	 * UX3326C bytes from GN28L95_datas/UX3326.ini.  Both devices remain
+	 * in MCU mode; ZWRT must not try to switch ZX279511 to EEPROM mode.
+	 *
 	 * This bus is bound to &pon_port via zte,gpon-i2c so that both the
 	 * kernel (A2h 0x51:0x6e Soft TX_DIS sync) and zte-pon-calibrate
 	 * (zte_find_gpon_i2c_bus()) address the GPON BOSA, not the XG one.
@@ -413,7 +419,9 @@
 				read-only;
 			};
 
-			/* JFFS2 BOSA calibration batch. */
+			/* JFFS2 BOSA calibration batch: GN25L95_datas/ZX279511.ini
+			 * (686 entries) and GN28L95_datas/UX3326.ini (40 used by
+			 * the stock GPON path) live here; keep read-only. */
 			partition@f500000 {
 				label = "GN25L95_datas";
 				reg = <0x0f500000 0x00100000>;

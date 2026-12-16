@@ -138,6 +138,25 @@ ZWRT 现场同项（方案 A 固件，`r0-5651166`）：
 
 回退方式：还原 `target/linux/zte/patches-7.3/420-net-zx279133-pon.patch` 中 GPON 状态机推进处与 `ds_synced` 取值处的两处表达式及注释即可，不影响其他逻辑。
 
+#### 实测结果（2026-12-17，固件 r0-29a5685）
+
+用当前固件在 UCI 侧直接切 GPON（`uci set pon.main.mode=gpon && uci commit pon && ubus call luci.zte-pon reinit`；LuCI 当时因 NUL 截断 bug 无 GPON 选项，见下节），观察结果：
+
+| 项目 | 切换前（xgpon） | 切换后（gpon） | 判定 |
+| :--- | :--- | :--- | :--- |
+| PON mode / state | `xgpon -> O1` | `gpon -> O2 (Standby)` | **状态机突破 O1** |
+| SYNC | `0 (retained)` | `1 (dt-gpon-a0)` | **判据已认可同步** |
+| irq | `0` | `1` | 有中断进来 |
+| `0x84014`（debugfs `rx:` 第二项） | `0x10` | `0x10` | 恒 0x10，判据接受生效 |
+| PLOAM / OMCI rx | `0 / 0` | `0 / 0`（稳定 1 分钟未变） | 仍未收帧 |
+| 校准 | `UX3361 / 870B`（残留） | `ZX279511+UX3326 / ZX279511.ini` | GPON BOSA 走对路径 |
+
+结论：
+
+- **判据假设得到验证**：`0x84014=0x10` 在原厂确为成功态（LOS off / 已同步），旧判据 `!(BIT(4))` 把它误判为 LOF，导致状态机无限卡 O1、SYNC 恒 0。改成接受 `0x10` 后，状态机推进到 O2 且不再回退，SYNC=1。此改动应保留。
+- **仍有第二处缺口**：稳定停在 O2、PLOAM rx=0，对应前面"RX data in 无观测点"的缺口——下行帧/PLOAM 尚未进入。这已不属于同步判据问题，下一步应查 OLT 是否下发、以及 GPON 下行帧定界/接收数据通路（而非再改同步判据）。
+- 回退条件相应收窄：仅当确认 `0x10` 不是成功态时才回退；当前实测支持保留。
+
 ---
 
 ## 六、2.5G 口排障要点

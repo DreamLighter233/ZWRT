@@ -92,6 +92,52 @@ ZWRT 的 `zte-pon-calibrate` 已在 GPON 模式下按上述路径写入：`ZX279
 
 原厂成功日志中的 `set gpon polar ben 1` 对应 PON ASIC 全局寄存器 `0x1d7`，在 ZWRT 驱动中落为 `pon_base + 0x980ec` 的 `BIT(0)`。DCMG150 虽使用辅助 GPON BOSA，但必须按原厂把该位写 1；DT 中的 `zte,gpon-ben-polarity-high` 即为该板级例外开关，避免把 G7615AV5 风格的 dual-BoB 极性带到本机。若 `rx_los=0/cdr_locked=1/pll_locked=1` 但 `SYNC=0`、`0x84014` 恒为 `0x10`、PLOAM/OMCI 计数为 0，应先确认该属性及 `0x980ec BIT(0)` 的最终值。
 
+### 原厂成功快照 vs ZWRT 现场逐位对比（2026-12-16）
+
+原厂 GPON 成功注册日志（`state o1=>o2 ... o5=>o6`）给出的物理层与状态序列：
+
+```
+mode_gpon_cfg
+com_pll_lock_ready
+rx los =0 rx data in        <- RX 数据有效指示，非仅 CDR
+cdr_lock_ready
+pon serdes init succeed
+set gpon polar ben 1
+Current state: 0x10,state:los off
+state o1 =>o2
+```
+
+ZWRT 现场同项（方案 A 固件，`r0-5651166`）：
+
+| 项目 | 原厂成功 | ZWRT 现场 | 判定 |
+| :--- | :--- | :--- | :--- |
+| `UpModeInfo` / `g_up_mode` | `0x10008` / `0x8` | UCI `mode=gpon`（不消费 UpModeInfo） | 等价 |
+| BOSA 光路 mux | gpon gpio select / bosa switch gpon | `gpon-mux(gpio0-14)=hi`（XGPON 时 lo） | 一致 |
+| TX 使能 | gpon_txdis=1.7 | `gpon-txp(gpio1-7)=lo (ACTIVE LOW, asserted)` | 一致 |
+| PLL/CDR | `com_pll_lock_ready` / `cdr_lock_ready` | `pll_locked=1` / `cdr_locked=1` | 一致 |
+| RX data valid | `rx los =0 rx data in` | 无对应观测点（`0xe4 BIT(0/1)` 在 GPON/XGPON 下同为 `0x01000706`，疑似 POR 残留） | **缺口** |
+| 状态值 | `Current state: 0x10,state:los off` | `0x84014=0x10`，被驱动按 `BIT(4)==LOF` 判未同步 | **语义冲突，待确认** |
+| 状态机 | `o1=>o2=>...=>o6` | 恒 `O1`，`irq_cnt=0`、PLOAM/OMCI=0 | 卡死 |
+
+结论与未决点：
+
+1. 光路切换（mux、TX、SerDes PLL/CDR、BEN 极性、BOSA 校准 699B、PSA `0x84000` 的 2/5/1）逐项与原厂一致，**光路层面已排除**。
+2. 原厂反汇编未找到 `zte_api_gp_get_rx_lof_stat` 符号；告警函数是查表式（`zxicGponAlarmGet` / `zxicGponAsicAlarmStatusGet`），告警处理里的 `eor` 是边沿检测而非极性翻转。ZWRT 判据 `!(0x84014 & BIT(4))` 的注释依据（`eor 0x10`）无反汇编支撑。
+3. 原厂成功态打印 `state:los off` 时状态字正是 `0x10`，而 ZWRT 把同值判为 LOF/未同步——存在把成功态误判为失败态的可能，但两者是否同一寄存器尚未证实（原厂 `Current state` 来自 GMAC 模块，寄存器映射未定）。
+4. 真正的缺口是"RX data in"这一路：原厂有明确下行数据有效指示，ZWRT 没有等价观测，且 SerDes `0xe4` 读数在两种 PON 模式下完全相同，不能作为真实收光证据。
+
+### 判据实验变更（2026-12-16，实验性，可回退）
+
+按"原厂成功态 `0x10` 被 ZWRT 误判为 LOF"这一假设做最小可回退实验：GPON 同步判据由 `!(0x84014 & BIT(4))` 改为 `!(rx_st & BIT(4)) || ((rx_st & 0xff) == 0x10)`，即额外接受原厂成功态 `0x10` 为已同步；状态机推进判据与 `ds_synced` 显示判据同步修改。其余 `BIT(4)=1` 的状态仍按未同步处理，原判据路径保留。
+
+验证方法：刷入新固件、切 GPON 后查看 `ds_synced` 是否变为 1、状态机是否从 `O1` 推进到 `O2+`、PLOAM/OMCI 计数是否增长。
+
+- 若状态推进且计数增长：判据误判为根因，原厂 `Current state` 与 `0x84014` 语义对应得到反证。
+- 若状态推进但计数仍为 0：判据纠正有效但下行帧仍缺失，问题在光路/OLT/数据面侧，回到"RX data in"缺口继续查。
+- 若状态仍卡 `O1`：`0x84014` 不是原厂 `Current state` 的对应寄存器，回退本改动。
+
+回退方式：还原 `target/linux/zte/patches-7.3/420-net-zx279133-pon.patch` 中 GPON 状态机推进处与 `ds_synced` 取值处的两处表达式及注释即可，不影响其他逻辑。
+
 ---
 
 ## 六、2.5G 口排障要点

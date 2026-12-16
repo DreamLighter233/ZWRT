@@ -6273,8 +6273,8 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +	{
 +		u32 gpon_irq = readl(pon->pon_base + 0x80000) & 0x1ffU;
 +		u32 gpon_rx_st = readl(pon->pon_base + 0x84014);
-+		/* OEM zte_gpon.ko s_alarmMapTbl / zte_api_gp_get_rx_lof_stat: BIT(4)==1 is LOF */
-+		bool gpon_sync = opt_ok && !(gpon_rx_st & BIT(4));
++		/* Stock snapshot: 0x10 = "los off" => sync-accepted (experimental) */
++		bool gpon_sync = opt_ok && (!(gpon_rx_st & BIT(4)) || (gpon_rx_st & 0xffU) == 0x10U);
 +
 +		if (gpon_irq)
 +			writel(gpon_irq, pon->pon_base + 0x80000);
@@ -7413,10 +7413,10 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		} else if (pon->pon_mode == ZTE_PON_MODE_GPON) {
 +			u32 rx_st = readl(pon->pon_base + 0x84014);
 +
-+			/* OEM zte_api_gp_get_rx_lof_stat (eor 0x10): BIT(4)==0 means PSync locked */
++			/* Stock snapshot: 0x10 = "los off" => sync-accepted (experimental) */
 +			info->ds_synced = (serdes_ok && !info->rx_los &&
 +					   info->cdr_locked &&
-+					   !(rx_st & BIT(4))) ? 1 : 0;
++					   (!(rx_st & BIT(4)) || (rx_st & 0xffU) == 0x10U)) ? 1 : 0;
 +		} else if (pon->pon_mode == ZTE_PON_MODE_10GEPON_SYM ||
 +			   pon->pon_mode == ZTE_PON_MODE_10GEPON_ASYM) {
 +			u32 dn_sync = readl(pon->pon_base + 0x200804);

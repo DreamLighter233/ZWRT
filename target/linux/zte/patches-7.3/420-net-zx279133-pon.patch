@@ -1325,9 +1325,14 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		 *  - 0x00068 BIT(1) = Rogue ONU detector enable
 +		 *  - 0x00068 BIT(2) = GPON TX BEN enable
 +		 *  - 0x00068 BIT(3) = Optical power disable (0 = normal)
++		 *  - 0x980ec BIT(0) = BEN polarity; DCMG150's stock GPON path
++		 *    sets polar BEN = 1, opted in via zte,gpon-ben-polarity-high
 +		 */
 +		val = readl(pon->pon_base + 0x980ec);
-+		writel(val & ~BIT(0), pon->pon_base + 0x980ec);
++		if (pon->gpon_ben_polarity_high)
++			writel(val | BIT(0), pon->pon_base + 0x980ec);
++		else
++			writel(val & ~BIT(0), pon->pon_base + 0x980ec);
 +
 +		val = readl(pon->pon_base + 0x980e8);
 +		writel((val & ~0xffffU) | tx_cfg, pon->pon_base + 0x980e8);

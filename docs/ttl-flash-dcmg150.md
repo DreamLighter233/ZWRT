@@ -90,6 +90,8 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 
 ZWRT 的 `zte-pon-calibrate` 已在 GPON 模式下按上述路径写入：`ZX279511` 写主 `i2c-pon`（通常 `calib_bus=0`），`UX3326C` 写辅助 `i2c-gpon-bob`（通常 `i2c-1`）。正常情况下 `/var/run/zte-pon-calib.state` 应显示 `calib_chip=ZX279511+UX3326`、`calib_bytes=699`（659 + 40）；若仍显示 `calib_chip=UX3361`、`calib_bytes=870`，或 `calib_status=failed` 且 `calib_bus=1`、字节数停在 224/0，说明两颗芯片被写到了同一条辅助总线上，必须重新编译包含分总线修复的固件。
 
+原厂成功日志中的 `set gpon polar ben 1` 对应 PON ASIC 全局寄存器 `0x1d7`，在 ZWRT 驱动中落为 `pon_base + 0x980ec` 的 `BIT(0)`。DCMG150 虽使用辅助 GPON BOSA，但必须按原厂把该位写 1；DT 中的 `zte,gpon-ben-polarity-high` 即为该板级例外开关，避免把 G7615AV5 风格的 dual-BoB 极性带到本机。若 `rx_los=0/cdr_locked=1/pll_locked=1` 但 `SYNC=0`、`0x84014` 恒为 `0x10`、PLOAM/OMCI 计数为 0，应先确认该属性及 `0x980ec BIT(0)` 的最终值。
+
 ---
 
 ## 六、2.5G 口排障要点

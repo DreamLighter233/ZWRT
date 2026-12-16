@@ -355,6 +355,15 @@
 	zte,gpon-i2c = <&pon_gpon_i2c>;
 
 	/*
+	 * The stock DCMG150 GPON path programs `set gpon polar ben 1`, which
+	 * maps to PON ASIC global register 0x1d7 / 0x980ec BIT(0) = 1.  The
+	 * generic dual-BoB branch clears that bit for G7615AV5-style combo
+	 * optics; opt in to the stock polarity here so GPON GTC sync can be
+	 * acquired against a pure GPON OLT.
+	 */
+	zte,gpon-ben-polarity-high;
+
+	/*
 	 * DCMG150 is a combo-PON ONU deployed against both a pure 1490/1310 nm
 	 * GPON OLT and XG-PON. Keep the explicit capability list so LuCI keeps
 	 * the GPON option regardless of capability-detection heuristics.

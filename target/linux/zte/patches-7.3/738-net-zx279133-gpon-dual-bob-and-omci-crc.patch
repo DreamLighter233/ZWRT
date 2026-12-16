@@ -1918,7 +1918,7 @@ zte_gpon.ko and np.ko:
 @@ -660,6 +1483,20 @@
  			info->ds_synced = (serdes_ok && !info->rx_los &&
  					   info->cdr_locked &&
- 					   !(rx_st & BIT(4))) ? 1 : 0;
+ 					   (!(rx_st & BIT(4)) || (rx_st & 0xffU) == 0x10U)) ? 1 : 0;
 +			if (pon->pon_onu_id < 0x3fe) {
 +				u16 omcc_id = zx279133_pon_get_omcc_gem_id(pon);
 +

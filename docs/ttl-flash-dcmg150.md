@@ -85,10 +85,10 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-cmdc_dcmg150-squashfs-sysupgrade.bin
 原厂 GPON 注册成功路径（`UpModeInfo=0x10008`、`up_mode=0x8`）在辅助 BOSA 总线上保持 `ZX279511` 为 **MCU 模式**，并按以下顺序写校准数据：
 
 1. `GN25L95_datas/ZX279511.ini`：原厂日志 `g_total_data_count=686`。其中 A2 低半区 `0x00..0x7a`、高半区 `0x80..0xff`、Bias/MOD/APD LUT 各 105 字节、A2_LUT3 `0x80..0xdc` 共 93 字节实际写入；`0x7b..0x7f` 是密码/页选寄存器，不作为数据写。
-2. `GN28L95_datas/UX3326.ini`：只取 `UX3326C__00..27` 共 **40 字节**，写到同一 GPON BOSA 总线上的 `UX3326C`，7-bit I²C 地址 `0x60`（原厂工具使用 8-bit 地址 `0xc0`）。文件中后续 `UX3326__` 前缀的 16 行不属于原厂 `g_data_count=40` 路径，ZWRT 故意不写。
+2. `GN28L95_datas/UX3326.ini`：只取 `UX3326C__00..27` 共 **40 字节**，写到辅助 `i2c-gpon-bob` 总线上的 `UX3326C`，7-bit I²C 地址 `0x60`（原厂工具使用 8-bit 地址 `0xc0`）。注意 `ZX279511` 不在辅助总线上：它在主 `i2c-pon` 总线 `0x51`，686 字节校准必须写主总线。文件中后续 `UX3326__` 前缀的 16 行不属于原厂 `g_data_count=40` 路径，ZWRT 故意不写。
 3. 不要把 `UX3361.ini` 当作 GPON 侧校准源；`UX3361` 只用于 XG-PON 下行路径。
 
-ZWRT 的 `zte-pon-calibrate` 已在 GPON 模式下按上述路径写入。正常情况下 `/var/run/zte-pon-calib.state` 应显示 `calib_chip=ZX279511+UX3326`、`calib_bytes=699`（659 + 40）；若仍显示 `calib_chip=UX3361` 或 `calib_bytes=870`，说明没有走到辅助 GPON BOSA 总线。
+ZWRT 的 `zte-pon-calibrate` 已在 GPON 模式下按上述路径写入：`ZX279511` 写主 `i2c-pon`（通常 `calib_bus=0`），`UX3326C` 写辅助 `i2c-gpon-bob`（通常 `i2c-1`）。正常情况下 `/var/run/zte-pon-calib.state` 应显示 `calib_chip=ZX279511+UX3326`、`calib_bytes=699`（659 + 40）；若仍显示 `calib_chip=UX3361`、`calib_bytes=870`，或 `calib_status=failed` 且 `calib_bus=1`、字节数停在 224/0，说明两颗芯片被写到了同一条辅助总线上，必须重新编译包含分总线修复的固件。
 
 ---
 

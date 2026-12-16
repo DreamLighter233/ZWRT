@@ -1162,9 +1162,12 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 }
 
 /*
- * UX3326C is the OLT-side BOSA paired with ZX279511 on DCMG150.  The stock
- * GPON path (`up_mode=8`) calls `bobtest_1g write_all_datas_to_UX3326`, which
- * reads GN28L95_datas/UX3326.ini and programs exactly 40 registers:
+ * UX3326C is the OLT-side BOSA paired with ZX279511 on DCMG150.  The two
+ * devices are on different GPIO I2C buses: ZX279511 (GN25L95 class) is the
+ * primary `i2c-pon` device at 0x51, while UX3326C is the auxiliary
+ * `i2c-gpon-bob` device at 0x60.  The stock GPON path (`up_mode=8`) calls
+ * `bobtest_1g write_all_datas_to_UX3326`, which reads GN28L95_datas/UX3326.ini
+ * and programs exactly 40 registers:
  *   g_data_all_from_flash[0..39] <- UX3326C__00__0 .. UX3326C__27__39
  *   bobtest write_all_datas_to_UX3326 OK,the 0th .. 39th
  * The OEM tool uses 8-bit I2C address 0xc0; Linux i2c-dev expects 0x60.
@@ -2185,15 +2188,23 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		goto out_cleanup;
 	}
 
-	/* 5. INI / ASCII BOSA programming on I2C 0x51 */
-	int fd = bosa_i2c_open(bus);
+	/* 5. INI / ASCII BOSA programming.
+	 * DCMG150 GPON is a split-BoB design: ZX279511 0x51 lives on the
+	 * primary i2c-pon bus, UX3326C 0x60 on the auxiliary i2c-gpon-bob
+	 * bus.  Keep the ZX279511 fd on its real bus and open a second fd
+	 * for the paired UX3326C; using the GPON bus for both is wrong.
+	 */
+	int zx_bus = (want_aux_gpon &&
+		      tgt.kind == CALIB_TARGET_ZX279511_INI) ? pri_bus : bus;
+	int state_bus = zx_bus;
+	int fd = bosa_i2c_open(zx_bus);
 	if (fd < 0) {
 		fprintf(stderr, "zte-pon-calibrate: cannot open /dev/i2c-%d: %s\n",
-			bus, strerror(-fd));
+			zx_bus, strerror(-fd));
 		write_calib_state_file("i2c_unavailable", "unknown", "none",
 				       src_mnt->part_idx, src_mnt->part_name,
 				       src_disp, req_mode, false,
-				       bus, 0, apd_head, a2_60, false);
+				       zx_bus, 0, apd_head, a2_60, false);
 		exit_rc = 1;
 		goto out_cleanup;
 	}
@@ -2219,22 +2230,28 @@ int zte_pon_calibrate_main(int argc, char **argv)
 
 		chip_used = "ZX279511";
 		fmt_used = "ini";
-		prc = program_zx279511_ini(fd, bus, tgt.src_path, &wrote,
+		prc = program_zx279511_ini(fd, zx_bus, tgt.src_path, &wrote,
 					   apd_head, a2_60);
-		/* Stock GPON success path programs the paired UX3326C immediately
-		 * after ZX279511 on the same bus.  Missing/bad UX3326 data must
-		 * not discard a valid ZX279511 image. */
+		/* Stock GPON success path programs the paired UX3326C on the
+		 * auxiliary GPON bus right after ZX279511 is programmed on
+		 * the primary bus.  Missing/bad UX3326 data must not discard
+		 * a valid ZX279511 image. */
 		if (prc == 0 && ux_tgt.kind == CALIB_TARGET_UX3326_INI) {
-			int uprc = program_ux3326_ini(fd, bus, ux_tgt.src_path,
+			int ux_fd = bosa_i2c_open(gpon_bus);
+			int uprc = ux_fd < 0 ? -errno :
+				   program_ux3326_ini(ux_fd, gpon_bus,
+						      ux_tgt.src_path,
 						      &ux_wrote);
 
+			if (ux_fd >= 0)
+				bosa_i2c_close(ux_fd);
 			if (uprc == 0) {
 				wrote += ux_wrote;
 				chip_used = "ZX279511+UX3326";
 			} else {
 				fprintf(stderr,
-					"zte-pon-calibrate: UX3326 calibration failed (rc=%d); keeping ZX279511 result\n",
-					uprc);
+					"zte-pon-calibrate: UX3326 calibration failed on i2c-%d (rc=%d); keeping ZX279511 result\n",
+					gpon_bus, uprc);
 			}
 		}
 	} else if (tgt.kind == CALIB_TARGET_GN28L96_ASCII) {
@@ -2254,13 +2271,13 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		write_calib_state_file("already_calibrated", chip_used, fmt_used,
 				       src_mnt->part_idx, src_mnt->part_name,
 				       src_disp, req_mode, false,
-				       bus, wrote, apd_head, a2_60, true);
+				       state_bus, wrote, apd_head, a2_60, true);
 		exit_rc = 0;
 	} else if (prc == 0 && wrote > 0U) {
 		write_calib_state_file("applied", chip_used, fmt_used,
 				       src_mnt->part_idx, src_mnt->part_name,
 				       src_disp, req_mode, false,
-				       bus, wrote, apd_head, a2_60, true);
+				       state_bus, wrote, apd_head, a2_60, true);
 		exit_rc = 0;
 	} else {
 		fprintf(stderr, "zte-pon-calibrate: %s calibration failed (rc=%d, wrote=%u)\n",
@@ -2268,7 +2285,7 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		write_calib_state_file("failed", chip_used, fmt_used,
 				       src_mnt->part_idx, src_mnt->part_name,
 				       src_disp, req_mode, false,
-				       bus, wrote, apd_head, a2_60, false);
+				       state_bus, wrote, apd_head, a2_60, false);
 		exit_rc = 1;
 	}
 

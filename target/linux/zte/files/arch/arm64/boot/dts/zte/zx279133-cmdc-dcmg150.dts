@@ -177,26 +177,21 @@
 	};
 
 	/*
-	 * Auxiliary GPON BOSA management bus (ZX279511 / GN25L95 class, 1310 nm
-	 * TX / 1490 nm RX), recovered from the stock DCMG150 kernel1 DTB:
-	 * The OEM uses hardware I2C0 (p0-6/p0-7 = gpio0.7/gpio0.8, the
-	 * existing &pon_i2c) for the primary GN25L95-class ZX279511 at 7-bit
-	 * 0x51, and a second GPIO I2C on pads p0-8/p0-9 (gpio0.9 = SCL,
-	 * gpio0.10 = SDA) for the paired UX3326C at 7-bit 0x60 (OEM 8-bit
-	 * 0xc0).  Do not assume both BOSAs are on the auxiliary bus: on a
-	 * running GPON board `i2cdetect` shows 0x50/0x51 on i2c-pon and only
-	 * 0x60 on i2c-gpon-bob.
+	 * Downstream FTTR mini-OLT BOSA management bus (UX3326C at 7-bit 0x60,
+	 * OEM 8-bit 0xc0) on GPIO pads p0-8/p0-9 (gpio0.9 = SCL, gpio0.10 =
+	 * SDA) -- the exact same pads G7615AV5 uses for its fttr_i2c.  UX3326C
+	 * is the ZX279201 companion mini-OLT's downstream laser, NOT a second
+	 * GPON uplink BOSA: the GPON uplink BOSA is only ZX279511 at 0x51 on
+	 * the primary &pon_i2c (gpio0.7/gpio0.8).
 	 *
-	 * The stock GPON success path writes 686 entries from
-	 * GN25L95_datas/ZX279511.ini to ZX279511 0x51 on the primary bus,
-	 * then the first 40 UX3326C bytes from GN28L95_datas/UX3326.ini to
-	 * UX3326C 0x60 on this auxiliary bus.  Both devices remain in MCU
-	 * mode; ZWRT must not try to switch ZX279511 to EEPROM mode.
-	 *
-	 * This auxiliary bus is bound to &pon_port via zte,gpon-i2c, while
-	 * zte,pri-i2c keeps pointing at the primary ZX279511 bus.  That split
-	 * lets the kernel A2h 0x51:0x6e Soft TX_DIS sync and
-	 * zte-pon-calibrate reach the correct chip on each bus.
+	 * This node intentionally keeps the `pon_gpon_i2c` label and is still
+	 * referenced from &pon_port via zte,gpon-i2c.  That is required so the
+	 * kernel PON driver sets has_aux_gpon_bob (keeps the gpon-mux/gpon-txp
+	 * uplink light path) and so zte_find_gpon_i2c_bus() still routes GPON
+	 * calibration to the ZX279511.ini path.  It is ALSO exposed to
+	 * zx279201 via zte,fttr-i2c below, so zte-fttrd can drive UX3326C as
+	 * the FTTR downlink.  UX3326C register programming is owned by
+	 * zte-fttrd (bob_ux3326.bin); GPON calibration no longer writes it.
 	 */
 	pon_gpon_i2c: i2c-gpon-bob {
 		compatible = "i2c-gpio";
@@ -284,6 +279,14 @@
 		gpio-controller;
 		#gpio-cells = <2>;
 
+		/* Downstream FTTR mini-OLT (same wiring as G7615AV5): UX3326C
+		 * BOSA on the gpio0.9/0.10 bus, reset by ZX279201 GPIO6 (the
+		 * SoC gpio1.10 olt_bob_rst belongs to the upstream GPON path).
+		 * zte-fttrd owns the GPON OLT SerDes + UX3326 calibration. */
+		zte,miniolt-enable;
+		zte,fttr-i2c = <&pon_gpon_i2c>;
+		ux3326-reset-gpios = <&zx279201 6 GPIO_ACTIVE_LOW>;
+
 		ports {
 			#address-cells = <1>;
 			#size-cells = <0>;
@@ -296,6 +299,14 @@
 					speed = <10000>;
 					full-duplex;
 				};
+			};
+
+			/* XMAC2: FTTR downstream mini-OLT internal PON channel
+			 * (fttr0 UNI56 + mini-olt OMCI); enabled by zte-fttrd. */
+			port@2 {
+				reg = <2>;
+				phy-mode = "10gbase-r";
+				status = "disabled";
 			};
 
 			/* XMAC3: 2.5G RJ45 user port (lan1), YT8821 @ MDIO1 PHY5. */
@@ -356,6 +367,8 @@
 	label = "eth0";
 	zte,companion-port;
 	zte,companion-lan = <&zx201_lan>;
+	zte,companion-miniolt;
+	zte,companion-fttr;
 	phy-mode = "10gbase-r";
 
 	fixed-link {

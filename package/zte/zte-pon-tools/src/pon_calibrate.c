@@ -1154,92 +1154,11 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 }
 
 /*
- * UX3326C is the OLT-side BOSA paired with ZX279511 on DCMG150.  The two
- * devices are on different GPIO I2C buses: ZX279511 (GN25L95 class) is the
- * primary `i2c-pon` device at 0x51, while UX3326C is the auxiliary
- * `i2c-gpon-bob` device at 0x60.  The stock GPON path (`up_mode=8`) calls
- * `bobtest_1g write_all_datas_to_UX3326`, which reads GN28L95_datas/UX3326.ini
- * and programs exactly 40 registers:
- *   g_data_all_from_flash[0..39] <- UX3326C__00__0 .. UX3326C__27__39
- *   bobtest write_all_datas_to_UX3326 OK,the 0th .. 39th
- * The OEM tool uses 8-bit I2C address 0xc0; Linux i2c-dev expects 0x60.
- * Registers are written one byte at a time with auto-increment, matching the
- * vendor ioctl (slave=0xc0, reg=0..39, data=byte).  The later 16 lines in the
- * file use the `UX3326__` prefix and were NOT written by the stock tool, so
- * deliberately ignore them.  `UX3326_TEMP_FB_CTRL 0` is a private
- * /dev/bob_dev ioctl with no exposed register mapping; the 40-byte image
- * already carries the temperature-feedback bytes used on the verified board.
+ * UX3326C at 0x60 is the ZX279201 FTTR downstream mini-OLT BOSA, NOT a
+ * GPON uplink BOSA.  Its register image comes from bob_ux3326.bin and is
+ * programmed by zte-fttrd; the PON calibration path deliberately does not
+ * touch it (the former program_ux3326_ini() helpers were removed here).
  */
-#define ZX_UX3326_REGS 40U
-
-static int load_ux3326c_bytes(const char *ini_path,
-			      uint8_t vals[ZX_UX3326_REGS])
-{
-	FILE *fp = fopen(ini_path, "r");
-	char line[256];
-	unsigned int count = 0;
-
-	memset(vals, 0, ZX_UX3326_REGS);
-	if (!fp)
-		return -errno;
-
-	while (fgets(line, sizeof(line), fp)) {
-		char *p = line;
-
-		while (*p && isspace((unsigned char)*p))
-			p++;
-		if (!*p || *p == '#' || *p == ';')
-			continue;
-		if (strncmp(p, "UX3326C__", 9U) != 0)
-			continue;
-
-		char *sep = strchr(p, '=');
-		if (!sep)
-			continue;
-		*sep++ = '\0';
-
-		const char *rest = p + 9U;
-		size_t rest_len = strlen(rest);
-		if (rest_len < 5U || !isxdigit((unsigned char)rest[0]) ||
-		    !isxdigit((unsigned char)rest[1]) ||
-		    rest[2] != '_' || rest[3] != '_')
-			continue;
-
-		char regtok[3] = { rest[0], rest[1], '\0' };
-		uint8_t reg = 0, val = 0;
-
-		if (!parse_hex_token_byte(regtok, &reg) ||
-		    reg >= ZX_UX3326_REGS)
-			continue;
-		while (sep && *sep && isspace((unsigned char)*sep))
-			sep++;
-		if (!sep || !*sep || !parse_hex_token_byte(sep, &val))
-			continue;
-
-		vals[reg] = val;
-		count++;
-	}
-	fclose(fp);
-	return count == 0U ? -ENODATA : 0;
-}
-
-static int program_ux3326_ini(int fd, int bus, const char *ini_path,
-			      uint32_t *wrote_out)
-{
-	uint8_t vals[ZX_UX3326_REGS];
-	int rc = load_ux3326c_bytes(ini_path, vals);
-
-	if (rc) {
-		fprintf(stderr,
-			"zte-pon-calibrate: UX3326 parsed 0 bytes from %s\n",
-			ini_path);
-		return rc;
-	}
-	for (unsigned int i = 0; i < ZX_UX3326_REGS && !rc; i++)
-		rc = bosa_write_delay(fd, bus, 0x60U, (uint8_t)i, vals[i],
-				      1000U, wrote_out);
-	return rc;
-}
 
 static long read_lock_holder_pid(const char *pid_path)
 {
@@ -1427,7 +1346,6 @@ enum calib_target_kind {
 	CALIB_TARGET_GN28L96_ASCII,
 	CALIB_TARGET_GN28L95_ASCII,
 	CALIB_TARGET_ZX279511_INI,
-	CALIB_TARGET_UX3326_INI,
 	CALIB_TARGET_BIN,
 };
 
@@ -1590,31 +1508,6 @@ static bool find_zx279511_ini_in_mounts(const struct calib_mount *mounts,
 			if (file_exists_nonempty(mounts[m].dir, cands[i],
 						 out->src_path, sizeof(out->src_path), NULL)) {
 				out->kind = CALIB_TARGET_ZX279511_INI;
-				out->mnt_idx = (int)m;
-				return true;
-			}
-		}
-	}
-	return false;
-}
-
-/* UX3326C calibration image used by stock `bobtest_1g` in GPON mode. */
-static bool find_ux3326_ini_in_mounts(const struct calib_mount *mounts,
-				      size_t nmnts, struct calib_target *out)
-{
-	static const char * const cands[] = {
-		"GN28L95_datas_backup/UX3326.ini",
-		"GN28L95_datas/UX3326.ini",
-		"UX3326.ini",
-		"bob_datas/GN28L95_datas/UX3326.ini",
-	};
-
-	for (size_t m = 0; m < nmnts; m++) {
-		for (size_t i = 0; i < sizeof(cands) / sizeof(cands[0]); i++) {
-			if (file_exists_nonempty(mounts[m].dir, cands[i],
-						 out->src_path,
-						 sizeof(out->src_path), NULL)) {
-				out->kind = CALIB_TARGET_UX3326_INI;
 				out->mnt_idx = (int)m;
 				return true;
 			}
@@ -2080,22 +1973,19 @@ int zte_pon_calibrate_main(int argc, char **argv)
 	bool live_probed = false;
 	int eff_chip_sel = cfg.chip_sel;
 
-	struct calib_target tgt, ux_tgt;
+	struct calib_target tgt;
 	memset(&tgt, 0, sizeof(tgt));
-	memset(&ux_tgt, 0, sizeof(ux_tgt));
 	tgt.mnt_idx = -1;
-	ux_tgt.mnt_idx = -1;
 
 	if (want_aux_gpon) {
-		/* DCMG150 / G7615 dual-BoB GPON BOSA calibration:
-		 *   - CMDC boards ship ZX279511.ini (686 compact ASCII entries)
-		 *     plus GN28L95_datas/UX3326.ini (40 UX3326C entries)
-		 *   - ZTE boards ship bob_GN25L95_gpon.bin (1024 B blob)
-		 * Prefer the OEM ini pair so both the GPON laser and its paired
-		 * UX3326C BOSA get their verified register images; otherwise
-		 * fall back to the generic GN25L95-H95 bin path. */
+		/* DCMG150 GPON uplink calibration.  The GPON uplink BOSA is
+		 * ONLY ZX279511 (GN25L95 class) at 0x51 on the primary bus;
+		 * UX3326C at 0x60 on the auxiliary bus is the ZX279201 FTTR
+		 * downstream mini-OLT laser and is calibrated by zte-fttrd
+		 * from bob_ux3326.bin, NOT here.  Load ZX279511.ini (686
+		 * compact ASCII entries) or fall back to the generic
+		 * GN25L95-H95 bin path -- never the UX3326 ini. */
 		if (!g_mock_i2c_write) {
-			(void)find_ux3326_ini_in_mounts(mounts, nmnts, &ux_tgt);
 			if (!find_zx279511_ini_in_mounts(mounts, nmnts, &tgt))
 				(void)find_bin_in_mounts(mounts, nmnts, false,
 							 bin_filt, &tgt);
@@ -2181,10 +2071,10 @@ int zte_pon_calibrate_main(int argc, char **argv)
 	}
 
 	/* 5. INI / ASCII BOSA programming.
-	 * DCMG150 GPON is a split-BoB design: ZX279511 0x51 lives on the
-	 * primary i2c-pon bus, UX3326C 0x60 on the auxiliary i2c-gpon-bob
-	 * bus.  Keep the ZX279511 fd on its real bus and open a second fd
-	 * for the paired UX3326C; using the GPON bus for both is wrong.
+	 * The GPON uplink BOSA is ZX279511 0x51 on the primary i2c-pon bus;
+	 * program it there even though the auxiliary i2c-gpon-bob bus (also
+	 * referenced as zte,gpon-i2c, carrying the FTTR UX3326C) triggered
+	 * the ZX279511.ini routing.  UX3326C itself is owned by zte-fttrd.
 	 */
 	int zx_bus = (want_aux_gpon &&
 		      tgt.kind == CALIB_TARGET_ZX279511_INI) ? pri_bus : bus;
@@ -2218,34 +2108,14 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		fmt_used = "ascii";
 		prc = program_gn28l95_ascii(fd, bus, tgt.src_path, &wrote, apd_head, a2_60);
 	} else if (tgt.kind == CALIB_TARGET_ZX279511_INI) {
-		uint32_t ux_wrote = 0U;
-
+		/* The GPON uplink BOSA is ZX279511 only.  UX3326C on the
+		 * auxiliary bus is the FTTR downstream mini-OLT laser; its
+		 * register image is programmed by zte-fttrd from
+		 * bob_ux3326.bin, never by the PON calibration path. */
 		chip_used = "ZX279511";
 		fmt_used = "ini";
 		prc = program_zx279511_ini(fd, zx_bus, tgt.src_path, &wrote,
 					   apd_head, a2_60);
-		/* Stock GPON success path programs the paired UX3326C on the
-		 * auxiliary GPON bus right after ZX279511 is programmed on
-		 * the primary bus.  Missing/bad UX3326 data must not discard
-		 * a valid ZX279511 image. */
-		if (prc == 0 && ux_tgt.kind == CALIB_TARGET_UX3326_INI) {
-			int ux_fd = bosa_i2c_open(gpon_bus);
-			int uprc = ux_fd < 0 ? -errno :
-				   program_ux3326_ini(ux_fd, gpon_bus,
-						      ux_tgt.src_path,
-						      &ux_wrote);
-
-			if (ux_fd >= 0)
-				bosa_i2c_close(ux_fd);
-			if (uprc == 0) {
-				wrote += ux_wrote;
-				chip_used = "ZX279511+UX3326";
-			} else {
-				fprintf(stderr,
-					"zte-pon-calibrate: UX3326 calibration failed on i2c-%d (rc=%d); keeping ZX279511 result\n",
-					gpon_bus, uprc);
-			}
-		}
 	} else if (tgt.kind == CALIB_TARGET_GN28L96_ASCII) {
 		chip_used = "GN28L96";
 		fmt_used = "ascii";

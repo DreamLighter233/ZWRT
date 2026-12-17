@@ -25,11 +25,14 @@ define Device/cmdc_dcmg150
   DEVICE_DTS_CONFIG := conf@02080002 conf@2080002 conf@00080002 conf@00180491 conf@180491 conf@00180191 conf@180191 conf@133
   DEVICE_PACKAGES += \
 	kmod-zte-zx279201 \
+	kmod-i2c-gpio \
 	kmod-leds-zx279133-sr \
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
 	wpad-openssl \
-	zte-wlan-caldata
+	zte-wlan-caldata \
+	zte-fttrd \
+	luci-app-zte-fttr
   SUPPORTED_DEVICES := cmdc,dcmg150
 endef
 TARGET_DEVICES += cmdc_dcmg150

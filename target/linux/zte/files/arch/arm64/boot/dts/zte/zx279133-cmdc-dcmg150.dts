@@ -3,13 +3,16 @@
  * Device Tree for CMDC DCMG150 (ZXIC ZX279133)
  *
  * Hardware blocks, by source board (all verified against DCMG150 U-Boot):
- *  - 2.5G follows CMDC HX5-9saLite / Skyworth SK-D840N: a Realtek RTL8226 /
- *    RTL8221B clause-45 PHY at MDIO1 PHY5, linked directly to XMAC0/XPCS0
- *    2500BASE-X. No ZX279201A companion switch and no SSP0; the G7615AV5
- *    image cannot bring up the port because its 2.5G path is a companion
- *    switch on SSP0 plus a PHY at MDIO0 address 1, neither of which exists
- *    on this board. U-Boot prints "The initial value of mdio_8226_id is 1"
- *    (MDIO1 in the vendor BSP; rlt8226b.ko .data+0x4 = 0x05 selects PHY5).
+ *  - 2.5G follows G7615AV5 exactly: a C45 PHY (Motorcomm YT8821, PHY ID
+ *    0x4f51ea19) at MDIO1 PHY5 hangs off the ZX279201A companion switch's
+ *    RJ45 XMAC3/SerDes3 in 2500BASE-X; the switch reaches the SoC over SSP0
+ *    and its innerport XMAC0 uses 10GBASE-R.  The earlier "direct XMAC0/
+ *    XPCS0" assumption (from HX5-9saLite) was wrong: OEM DCMG150 boot logs
+ *    show `zx279201 outerphy_name:[phy_YT8821] / outerphy_mode:[5] /
+ *    outerphy_address:[5]` then `201 mac 1 link up ... 2.5G full-duplex`,
+ *    i.e. the companion switch owns the 2.5G port.  U-Boot's "mdio_8226_id
+ *    is 1" means the PHY sits on MDIO1 at address 5 (outerphy_mode 5), not
+ *    that it is directly attached to the SoC XMAC.
  *  - SoC Combo PON, 3x 1G internal GE PHYs, 16-bit serial shift-register
  *    front-panel LEDs, MT7916 DBDC Wi-Fi 6 and the 32 MiB WOE carveout
  *    follow ZTE G7615AV5 (both are GPON/XGPON combo + Wi-Fi 6 designs).
@@ -207,8 +210,9 @@
 	/*
 	 * Hardware metadata. The SOFT VID is no longer unknown: U-Boot reads
 	 * 0x02080002 from others+0x400000 and reports "the phy_id is 0x2080002".
-	 * outerphy_desc_mode 0x05 matches the HX5-9saLite RTL8226 @ MDIO1 PHY5
-	 * wiring (mdio_8226_id=1), replacing the G7615AV5 companion-switch path.
+	 * outerphy_desc_mode 0x05 is the vendor's outer-PHY type code for the
+	 * YT8821 at MDIO1 PHY5 (mdio_8226_id=1); the actual 2.5G datapath is the
+	 * G7615AV5-style companion switch described above.
 	 */
 	soc {
 		bdinfo@0 {
@@ -245,9 +249,64 @@
 	};
 };
 
-/* PON TX burst-enable / GPIO pad drive from G7615AV5; unrelated to the 2.5G port. */
+/* PON TX burst-enable / GPIO pad drive from G7615AV5. */
 &pinctrl {
 	zte,pad-cfg = <0x6c 0x228a2890 0x7c 0x228924a2>;
+};
+
+/*
+ * SSP0 reaches the ZX279201A companion switch on CS0.  Keep the strict
+ * four-line pinmux (p1-0/p1-2/p1-3/p1-4) exactly as on G7615AV5 and release
+ * p1-1 so it is never claimed by the SSP controller.
+ */
+&ssp0_pins {
+	pins = "p1-0", "p1-2", "p1-3", "p1-4";
+};
+
+/*
+ * ZX279201A companion switch (same SSP0/SPI management link as G7615AV5).
+ * The SoC XMAC0/XPCS0/uni_serdes link becomes a 10GBASE-R conduit to the
+ * switch innerport; the 2.5G user port is the switch's RJ45 XMAC3 with the
+ * YT8821 at MDIO1 PHY5.  No FTTR/mini-OLT on this board, so only the
+ * innerport (port@0) and RJ45 (port@3) are populated.
+ */
+&ssp0 {
+	status = "okay";
+
+	zx279201: ethernet-switch@0 {
+		compatible = "zte,zx279201";
+		reg = <0>;
+		spi-max-frequency = <500000>;
+		spi-cpha;
+		zte,split-write;
+		zte,frame-gap-us = <12>;
+		phy-handle = <&yt8821>;
+		gpio-controller;
+		#gpio-cells = <2>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* XMAC0: CPU-facing 10GBASE-R conduit to the SoC. */
+			port@0 {
+				reg = <0>;
+				phy-mode = "10gbase-r";
+				fixed-link {
+					speed = <10000>;
+					full-duplex;
+				};
+			};
+
+			/* XMAC3: 2.5G RJ45 user port (lan1), YT8821 @ MDIO1 PHY5. */
+			zx201_lan: port@3 {
+				reg = <3>;
+				label = "lan1";
+				phy-mode = "2500base-x";
+				phy-handle = <&yt8821>;
+			};
+		};
+	};
 };
 
 /*
@@ -270,28 +329,39 @@
 };
 
 /*
- * 2.5G RJ45 port (HX5-9saLite wiring). A Realtek RTL8226 / RTL8221B C45 PHY
- * sits at MDIO1 address 5 and connects directly to XMAC0/XPCS0 2500BASE-X,
- * inheriting phy-mode = "2500base-x", pcs-handle = <&xpcs0> and the SerDes
- * from zx279133-xgpon-onu.dtsi. No companion switch, no 10GBASE-R fixed-link:
- * the G7615AV5 DTS's &ssp0/zx279201 and &mdio0 PHY1 nodes are removed here
- * because DCMG150 has no companion switch on SSP0 and the PHY does not answer
- * at MDIO0. &mdio0 remains enabled by the shared dtsi for the three internal
- * 1G PHYs (0xb/0xc/0xd). zxboot releases the PHY before kernel handoff, so
- * no reset-gpios is declared (gpio0.7/0.8 are the PON management I2C pads).
+ * 2.5G PHY: Motorcomm YT8821 (C45, PHY ID 0x4f51ea19) at MDIO1 address 5.
+ * It is owned by the ZX279201 companion switch's RJ45 XMAC3 (port@3 above),
+ * NOT by the SoC XMAC0/XPCS0.  &mdio0 stays enabled by the shared dtsi for
+ * the three internal 1G PHYs (0xb/0xc/0xd); the PHY does not answer on MDIO0.
+ * zxboot releases the PHY before kernel handoff, so no reset-gpios is set
+ * (gpio0.7/0.8 are the PON management I2C pads).
  */
 &mdio1 {
 	status = "okay";
 
-	rtl8221b: ethernet-phy@5 {
+	yt8821: ethernet-phy@5 {
 		compatible = "ethernet-phy-ieee802.3-c45";
 		reg = <0x5>;
 	};
 };
 
+/*
+ * With the companion switch present, the SoC XMAC0 becomes the 10GBASE-R
+ * conduit (eth0) to the switch innerport and carries 0x0703 tagging; the
+ * user-facing 2.5G netdev (lan1) is registered from zx201_lan/port@3.  This
+ * matches G7615AV5.  zxboot releases the PHY before kernel handoff, so no
+ * reset-gpios is declared (gpio0.7/0.8 are the PON management I2C pads).
+ */
 &nppt {
-	label = "lan1";
-	phy-handle = <&rtl8221b>;
+	label = "eth0";
+	zte,companion-port;
+	zte,companion-lan = <&zx201_lan>;
+	phy-mode = "10gbase-r";
+
+	fixed-link {
+		speed = <10000>;
+		full-duplex;
+	};
 };
 
 &direct_ge_ports {

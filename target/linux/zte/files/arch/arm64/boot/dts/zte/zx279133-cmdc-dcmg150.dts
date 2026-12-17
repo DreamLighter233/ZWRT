@@ -333,23 +333,32 @@
 	 * node in the pre-flash mtd2 kernel dump), NOT copied from G7615AV5:
 	 *   sw_gpio          = <gpio0 14>  -> SerDes 2:1 optical path MUX
 	 *   gpon_txdis_gpio  = <gpio1  7>  -> auxiliary GPON BOSA TX disable
-	 * The stock flags are active-high for both, but gpon_txdis is a
-	 * TX-DISABLE line while the ZWRT "gpon-txp" consumer is TX-ENABLE, so
-	 * its polarity is inverted (GPIO_ACTIVE_LOW) to match G7615AV5's
-	 * convention: driver sets it asserted only in GPON mode with TX on.
+	 *
+	 * sw_gpio polarity (2026-12-17, hardware-measured): the stock DTB
+	 * encodes sw_gpio = <0x49 0x0e 0x00> (nominally active-high), but on
+	 * this board the stock driver drives gpio0.14 LOW in GPON mode.  On a
+	 * stock unit registered O5 with GTC frames incrementing, gpio0.14 reads
+	 * 0 (0x10d10014 = 0x2041, bit14 clear); ZWRT with GPIO_ACTIVE_HIGH drove
+	 * it HIGH in GPON mode and the ZX279511 A2 Rx-power bytes (0x60..0x69)
+	 * stayed all zero -> 1490 nm never reached the GPON BOSA.  ZWRT in
+	 * XGPON mode drives the line LOW and Rx power is present.  Hence the
+	 * MUX is active-low with respect to the GPON path: the driver asserts
+	 * gpon_mux (true) for GPON, so declare GPIO_ACTIVE_LOW to make that
+	 * assert a physical low and match the stock, light-receiving state.
+	 *
+	 * gpon_txdis is a TX-DISABLE line while the ZWRT "gpon-txp" consumer is
+	 * TX-ENABLE, so its polarity is inverted (GPIO_ACTIVE_LOW) to match
+	 * G7615AV5's convention: driver sets it asserted only in GPON with TX on.
 	 * Requesting either property makes the driver set has_aux_gpon_bob and
-	 * call zx279133_pon_select_aux_mux() on every mode change, which is the
-	 * missing link that kept the 1490/1310 nm GPON path dark.
+	 * call zx279133_pon_select_aux_mux() on every mode change.
 	 *
 	 * The two BOSAs sit on separate I2C buses on this board (stock DTB:
 	 * i2c0 p0-6/p0-7 = primary UX3361 XG-PON, i2c1 p0-8/p0-9 = auxiliary
 	 * ZX279511 GPON).  Bind both: zte,pri-i2c reaches ZX279511 0x51 for
 	 * the A2h Soft TX_DIS sync and 686-byte calibration, while
 	 * zte,gpon-i2c reaches UX3326C 0x60 for the 40-byte companion image.
-	 * Writing both images to the auxiliary bus leaves ZX279511 unreadable
-	 * and GPON TX dark even after the optical MUX is switched correctly.
 	 */
-	gpon-mux-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
+	gpon-mux-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
 	gpon-txp-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
 	zte,pri-i2c = <&pon_i2c>;
 	zte,gpon-i2c = <&pon_gpon_i2c>;

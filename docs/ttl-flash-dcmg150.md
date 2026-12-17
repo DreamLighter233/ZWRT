@@ -215,3 +215,42 @@ gpon_rxlos,xgpon_rxlos=1, 1 / set_bosa_mode is [gpon] / gpon gpio select / gpon 
 
 > [!WARNING]
 > 正式 `sysupgrade` 会格式化 `ubiconcat0 + ubiconcat1` 上的共享 UBI，覆盖折叠在 `ubiconcat1` 内的原厂 `wlan` 校准数据。首次用 `initramfs.itb` 启动后，请先把 `/tmp/zte-mtwifi/MT7916_EEPROM.bin` 拷到电脑备份；刷入正式系统后若证书需要，再将该文件放回 `/lib/firmware/e2p/MT7916_EEPROM.bin` 与 `/lib/firmware/mediatek/mt7916_eeprom.bin`。
+
+---
+
+## 八、GPON 无收光根因：ZX279511 LUT 写错寄存器页
+
+### 现象
+GPON 模式（`pon.main.mode=gpon`）下 O1/LOF、PLOAM=0、`gpon_rx_st`（物理 `0x17084014`）BIT(4)=1，A2 DDM 无收光功率；同一光路、同一 OLT 下原厂固件可正常 O5 收光。校准回显 `ZX279511+UX3326 / 699 bytes / calib_bus=0` 看似成功，但实际从未有光。
+
+### 实测证据（2026-12-17，ZWRT 板 bus0 / calib_bus=0）
+在 `0x51` 上按原厂 `bosa_unlock_ff`（`0x7b..0x7e=0xff`）解锁后，把已知字节写入某页再切到 `0x00` 又切回读回：
+
+| 页 | 写入 | 读回 | 结论 |
+|---|---|---|---|
+| `0x06` | `65 99 66` | `65 99 66` | 可写、保持 |
+| `0x83` | `65 99 66` | `ff ff ff` | 写入丢失 |
+
+原厂成功机同款 ZX279511：APDLUT `65 99 66` 在 **page 0x06**，A2_LUT3 `aa 00 c9` 在 **page 0x02**；`0x80+` 页为空。校准 state 文件 `/tmp/run/zte-pon-calib.state` 自证：
+
+```
+calib_bus=0
+apd_lut_head=0xff 0xff 0xff 0xff        <-- APDLUT 写进 0x83 后读回全 ff
+calib_a2_60=0x4b 0xc0 ... 0x07 0xd0     <-- A2 在 page 0x80，收光相关 DDM
+```
+
+### 根因
+`program_zx279511_ini()` 把 BiasLUT/MODLUT/APDLUT/A2_LUT3 写进了 **UX 风格的 `0x81..0x84` 页**，而这颗 GN25L95 类 ZX279511 的这些页只读、写入静默丢失；真正的 LUT 在 **GN25L95 原生页 `0x04/0x05/0x06/0x02`**（与 `program_gn28l95_ascii()` 一致）。RX APD 偏压表、BIAS 表、MOD 表从未生效，故始终无收光。旧注释"0x02/04/05/06 只读、改用 0x80+"把方向写反了。
+
+### 修复（tag `dcmg150-mt76-lutfix-20261217`）
+- `BiasLUT→0x04`、`MODLUT→0x05`、`APDLUT→0x06`、`A2_LUT3→0x02`；`[A2]` 仍写 `page 0x80` 以保留实时 DDM。
+- 移除仅对旧 `0x80+` 页有意义的 `0xb7` table-write-mode 写（`0x02/04/05/06` 解锁后即可写）。
+- `apd_head` 改为从 `page 0x06 reg 0x80` 读回。
+
+### 刷机后验证
+1. 设 `uci set pon.main.mode=gpon && uci commit && reboot`。
+2. 触发校准（hotplug 自动或手动 `zte-pon-calibrate`），确认 `/tmp/run/zte-pon-calib.state` 中：
+   - `apd_lut_head` **不再是 `ff ff ff ff`**（应为 ini 里的 `65 99 66 xx`）；
+   - `calib_bus=0`、`calib_bytes≈699`、`calib_status=applied`。
+3. 直接读回确认：`i2cset -y 0 0x51 0x7f 0x06; i2cget -y 0 0x51 0x80` 应得 `0x65`；`0x02` 页 `0x80` 应得 `0xaa`；`0x7f` 复位为 `0x00`。
+4. 观察 `gpon_rx_st` BIT(4)=0（PSync 锁定）、PLOAM 增长、A2 `0x60..0x69` 出现收光功率。

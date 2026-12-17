@@ -1063,27 +1063,27 @@ static int program_gn28l95_ascii(int fd, int bus, const char *base_dir,
  * GN25L95 class, 1310 nm TX / 1490 nm RX) from its OEM calibration image
  * `GN25L95_datas/ZX279511.ini`.  This file uses the compact single-index
  * ASCII form (`A2__0="50"`, `BiasLUT__128="8"`, ...) written by the stock
- * ZXIC BSP, not the `A2__00__0` two-index UX3361 form.  The ZX279511 is a
- * GN25L95 / UX3360-class device: its register space is banked via 0x51:0x7f
- * using the UX-style 0x80+ page numbers (NOT the GN28L95 0x02/0x04/0x05/0x06
- * pages -- those pages are read-only on this chip and every write is lost).
+ * ZXIC BSP, not the `A2__00__0` two-index UX3361 form.
  *
  * The stock DCMG150 GPON success path runs `bobtest_1g
- * write_all_datas_to_GN25L95`, which reports `g_total_data_count=686` and
- * writes this exact sequence:
- *   table 2: 3 setup bytes, then A2 lower 0x00..0x7a (123 bytes)
- *   table 0: A2 upper 0x80..0xff (128 bytes)
- *   table 4/5/6: BiasLUT/MODLUT/APDLUT 0x80..0xe8 (105 bytes each)
- *   table 2: A2_LUT3 0x80..0xdc (93 bytes)
+ * write_all_datas_to_GN25L95`.  Like program_gn28l95_ascii(), the LUT tables
+ * live in the GN25L95 native banks, NOT in UX-style 0x80+ pages:
+ *   [A2]  0x00..0x7a and 0x80..0xff -> Page 0x80 (A2 + live DDM 0x60..0x69)
+ *   [BiasLUT] 0x80..0xe8 -> Page 0x04
+ *   [MODLUT]  0x80..0xe8 -> Page 0x05
+ *   [APDLUT]  0x80..0xe8 -> Page 0x06
+ *   [A2_LUT3] 0x80..0xdc -> Page 0x02
  * A2 0x7b..0x7f are password/page-select and are never written as data.
- * A2 0xb7=0xff (table-write mode) and 0x6e=0x20 (Soft TX_DIS clear) are
- * restored by the A2 upper write, which also fixes the old residual 0xb7=0x01
- * left behind when only the LUT banks were restored.
  *
- * Preserve the on-device verified 0x80+ page layout:
- *   [A2] 0x00..0x7a and 0x80..0xff -> Page 0x80
- *   [BiasLUT] -> Page 0x81, [MODLUT] -> Page 0x82, [APDLUT] -> Page 0x83
- *   [A2_LUT3] 0x80..0xdc -> Page 0x84
+ * Verified on both boards 2026-12-17: on the GPON receive path (bus0,
+ * calib_bus=0) the 0x81..0x84 pages silently read back 0xff after every
+ * write, while 0x02/0x04/0x05/0x06 accept and retain data (write
+ * "65 99 66" to page 0x06 -> read back "65 99 66").  The stock firmware
+ * keeps APDLUT "65 99 66" at page 0x06 and A2_LUT3 "aa 00 c9" at page 0x02.
+ * The former 0x80+ mapping therefore wrote all four LUTs into dead banks:
+ * apd_lut_head stayed "ff ff ff ff" in the calib state file and the RX
+ * APD/BIAS/MOD tables never took effect -- the reason GPON never saw light.
+ *
  * After programming, leave the device parked on Page 0x80 so DDM reads
  * return live analog values.
  */
@@ -1099,24 +1099,16 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 	} secs[] = {
 		{ "A2",      0x80U, 0x00U, 0x7aU },
 		{ "A2",      0x80U, 0x80U, 0xffU },
-		{ "BiasLUT", 0x81U, 0x80U, 0xe8U },
-		{ "MODLUT",  0x82U, 0x80U, 0xe8U },
-		{ "APDLUT",  0x83U, 0x80U, 0xe8U },
-		{ "A2_LUT3", 0x84U, 0x80U, 0xdcU },
+		{ "BiasLUT", 0x04U, 0x80U, 0xe8U },
+		{ "MODLUT",  0x05U, 0x80U, 0xe8U },
+		{ "APDLUT",  0x06U, 0x80U, 0xe8U },
+		{ "A2_LUT3", 0x02U, 0x80U, 0xdcU },
 	};
-	/* Step 1: unlock the 0x51 register writes. */
+	/* Unlock the 0x51 register writes.  On the GN25L95 native LUT banks
+	 * (pages 0x02/0x04/0x05/0x06) this alone makes them writable; no
+	 * table-write-mode bit is needed (verified by read-back on both boards).
+	 * The old 0x80+ mapping needed a 0xb7 BIT(0) poke, which is gone now. */
 	int rc = bosa_unlock_ff(fd, bus);
-
-	/* Step 2: enter table write mode -- without this BIT(0) the LUT banks
-	 * (pages 0x81..0x86) are write-protected and silently read back 0xff. */
-	if (!rc)
-		rc = bosa_select_page(fd, bus, 0x80U, 5000U);
-	if (!rc) {
-		uint8_t b7 = 0;
-		(void)bosa_read(fd, bus, 0x51U, 0xb7U, &b7, 1U);
-		rc = bosa_write_delay(fd, bus, 0x51U, 0xb7U,
-				      (uint8_t)(b7 | 0x01U), 5000U, NULL);
-	}
 
 	for (size_t i = 0; i < sizeof(secs) / sizeof(secs[0]) && !rc; i++) {
 		uint8_t vals[256];
@@ -1135,8 +1127,8 @@ static int program_zx279511_ini(int fd, int bus, const char *ini_path,
 			rc = bosa_write_delay(fd, bus, 0x51U, (uint8_t)r,
 					      vals[r], 3000U, wrote_out);
 		}
-		if (!rc && secs[i].page == 0x83U)
-			(void)bosa_read(fd, bus, 0x51U, 0xc0U, apd_head, 4U);
+		if (!rc && secs[i].page == 0x06U)
+			(void)bosa_read(fd, bus, 0x51U, 0x80U, apd_head, 4U);
 	}
 
 	if (!rc && *wrote_out == 0U) {

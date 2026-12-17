@@ -92,22 +92,21 @@
 	};
 
 	/*
-	 * 16-bit serial shift-register front-panel LEDs.  Verified against the
-	 * stock DCMG150 kernel1 DTB (cmdc-dcmg150-kernel1-fixed.bin): the OEM
-	 * board uses exactly "zte,zx279133-led-sr" with data/clock/latch on
-	 * gpio1.7/10/11 (DTB phandle 0x30 = gpio@10d10040 = gpio1) and the same
-	 * led@N bit map below (led2 green:wlan, led8 green:pon, led9 red:los,
-	 * led10 green:net, led11 green:fttr).  The earlier claim that the stock
-	 * board used discrete "zxic,zx-leds" on these pins was wrong; gpio1.7
-	 * is the LED data line, not a GPON TX line.  GPON TX is driven by the
-	 * BOSA A2h 0x51:0x6e Soft TX_DIS over I2C (see zx279133_pon_sync_aux_
-	 * gpon_bob in the 738 patch), so no gpon-txp-gpios is declared here and
-	 * the LED driver can own gpio1.7 safely.  zte-pond drives :pon/:los/:net
-	 * by matching the led@N labels, so keeping this node enabled is what
-	 * makes the LOS/PON/NET and wlan panel LEDs work.
+	 * 16-bit serial shift-register front-panel LEDs (stock DCMG150 uses
+	 * "zte,zx279133-led-sr", data/clock/latch on gpio1.7/10/11).
+	 *
+	 * NOTE: gpio1.7 (LED data) is physically shared with the GPON TX-ENABLE
+	 * line used by ZWRT.  Both consumers cannot own the same pin: enabling
+	 * this node makes the LED driver claim gpio1.7 and gpon-txp then fails
+	 * with -EBUSY, which (verified on every firmware after 505c296) leaves
+	 * the GPON laser dark.  Restoring light takes priority, so this node is
+	 * disabled and gpio1.7 is handed back to gpon-txp-gpios below -- the
+	 * exact configuration that produced light on 505c296 (O5, TX +2.49 dBm).
+	 * The panel LEDs (wlan/pon/los/net/fttr) stay off as a consequence.
 	 */
 	panel_leds: panel-leds {
 		compatible = "zte,zx279133-led-sr";
+		status = "disabled";
 		#address-cells = <1>;
 		#size-cells = <0>;
 		data-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
@@ -430,20 +429,25 @@
 	 * has_aux_gpon_bob=true and makes the driver call
 	 * zx279133_pon_select_aux_mux() on every mode change.
 	 *
-	 * No gpon-txp-gpios here: the stock kernel1 DTB proves gpio1.7 is the
-	 * front-panel LED shift-register data line (see panel-leds above), not
-	 * a GPON TX line.  Claiming it here made the LED driver lose the line
-	 * with -EBUSY and killed both the panel LEDs and GPON TX.  GPON TX is
-	 * driven the stock way, via BOSA A2h 0x51:0x6e BIT(6) Soft TX_DIS on
-	 * zte,pri-i2c (zx279133_pon_sync_aux_gpon_bob), so it needs no gpiod.
+	 * gpon-txp is the GPON TX power GPIO (active-low, TX-ENABLE semantics:
+	 * the driver asserts it only in GPON mode with TX on).  gpio1.7 is the
+	 * same physical pin as the panel-LED data line, so panel_leds is kept
+	 * disabled above and this line is restored here.  This is the exact TX
+	 * configuration that worked on 505c296 (O5, TX +2.49 dBm): every later
+	 * firmware that dropped this property lost GPON light even with the
+	 * correct MUX polarity, because the A2h 0x51:0x6e Soft TX_DIS fallback
+	 * targets bus1, where the GPON BOSA is not reachable on this board.
+	 * The auxiliary bus is still bound via zte,gpon-i2c so has_aux_gpon_bob
+	 * and the ZX279511.ini calibration routing are preserved.
 	 *
 	 * The two BOSAs sit on separate I2C buses on this board (stock DTB:
 	 * i2c0 p0-6/p0-7 = primary UX3361 XG-PON, i2c1 p0-8/p0-9 = auxiliary
-	 * ZX279511 GPON).  zte,pri-i2c reaches ZX279511 0x51 for the A2h Soft
-	 * TX_DIS sync and 686-byte calibration; zte,gpon-i2c is retained on the
-	 * same aux bus so dual_bob_auto keeps routing the ZX279511.ini path.
+	 * ZX279511 GPON).  zte,pri-i2c reaches ZX279511 0x51 on bus0 for the
+	 * 686-byte calibration; zte,gpon-i2c is retained on the aux bus so
+	 * dual_bob_auto keeps routing the ZX279511.ini path.
 	 */
 	gpon-mux-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+	gpon-txp-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
 	zte,pri-i2c = <&pon_i2c>;
 	zte,gpon-i2c = <&pon_gpon_i2c>;
 

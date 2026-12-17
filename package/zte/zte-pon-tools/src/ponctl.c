@@ -360,10 +360,21 @@ static void read_optical_telemetry(int bus_override, int mode_hint,
 	      zte_find_active_pon_i2c_bus(mode_hint);
 	if (bus < 0)
 		return;
+
+	/* Optical DDM must be read from the BOSA that was actually calibrated:
+	 * that is the chip carrying the RX path and the valid APD/MOD/BIAS LUTs.
+	 * On CMDC DCMG150 the active-bus discovery lands on the auxiliary
+	 * UX3326C i2c (no 0x51 A2 DDM -- its 0x60 reads back 0x3f80/0x8980,
+	 * which shows up as a bogus 63.5 C), while calibration and live RX DDM
+	 * are on the primary ZX279511 bus recorded as calib_bus.  Prefer the
+	 * calibrated bus whenever it is known so GPON DDM is valid and the
+	 * temperature/power values come from the real receiving BOSA. */
+	if (opt->calib_bus >= 0 && opt->calib_bus != bus)
+		bus = opt->calib_bus;
 	snprintf(opt->i2c_bus, sizeof(opt->i2c_bus), "%d", bus);
 	opt->calibrated = zte_bosa_calib_status_ok(opt->calib_status) &&
 			  (opt->calib_bus < 0 || opt->calib_bus == bus);
-	if (bus == opt->calib_bus)
+	if (opt->calib_bus >= 0)
 		snprintf(opt->chip, sizeof(opt->chip), "%s", opt->calib_chip);
 	if (opt->calib_busy) {
 		snprintf(opt->a2_status, sizeof(opt->a2_status), "busy");
@@ -393,9 +404,10 @@ static void read_optical_telemetry(int bus_override, int mode_hint,
 			return;
 		}
 
-		if ((bus == zte_find_gpon_i2c_bus() ?
-		     i2c_reg_read_bytewise(fd, 0x51U, 0x60U, a2, 10U) :
-		     i2c_reg_read(fd, 0x51U, 0x60U, a2, 10U)) == 0) {
+		/* ZX279511 A2 DDM registers have no reliable auto-increment:
+		 * read them byte-by-byte, matching the calibration state dump
+		 * (calib_a2_60) and the stock bobtest accessor. */
+		if (i2c_reg_read_bytewise(fd, 0x51U, 0x60U, a2, 10U) == 0) {
 			for (i = 0; i < 10; i++) {
 				if (a2[i] != 0U) {
 					all_zero = false;

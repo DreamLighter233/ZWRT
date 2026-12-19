@@ -8,10 +8,15 @@
 #    kernel1, others, parameter tags, usercfg, middleware, wlan, phoneapp0/1,
 #    osgi0/1, plugin_data, GN25L95_datas); the trailing 10 MiB after
 #    0x0f600000 is outside the OEM table and stays unallocated.
-#  - CANDIDATE hardware (from the capability-similar G7615V2 reference, to be
-#    confirmed on hardware): 1x 2.5G RTL8226B/RTL8221B @ MDIO0 PHY1 behind a
-#    ZX279201 companion switch + 3x 1G + dual USB + MT7916 Wi-Fi 6 (dual PCIe
-#    HIF, kmod-mt7915e + zte-wlan-caldata) + XG-PON BOSA on I2C0.
+#  - Verified from the OEM backup DTB/bdinfo and live MDIO probing:
+#    1x 2.5G Motorcomm YT8821C (C45 @ MDIO1 address 5, reset gpio1.6 active
+#    low) behind the ZX279201 companion switch (SSP0 spi-cpha, XMAC0
+#    10GBASE-R conduit + XMAC3 2500BASE-X) + 3x 1G internal GE PHYs
+#    (MDIO0 0xb..0xd) + dual USB + MT7916 Wi-Fi 6 (dual PCIe HIF,
+#    kmod-mt7915e + zte-wlan-caldata) + XG-PON BOSA on I2C0.
+#  - FTTR downstream mini-OLT: ZX279201 companion + UX3326 BoB on p0-8/p0-9
+#    (i2c-gpio), UX3326 reset via ZX279201 GPIO6; zte-fttrd/zte-meshd expose
+#    fttr0 and the FTTR mesh control plane.
 #
 # STAGE-1 RAM-BOOT ONLY: IMAGES := / ARTIFACTS := keep the build to
 # initramfs.itb (TFTP RAM boot). No sysupgrade image is produced and the DTS
@@ -30,7 +35,11 @@ define Device/cmcc_fxm6000
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
 	wpad-openssl \
-	zte-wlan-caldata
+	zte-wlan-caldata \
+	zte-fttrd \
+	zte-meshd \
+	luci-app-zte-fttr \
+	luci-app-zte-mesh
   SUPPORTED_DEVICES := cmcc,fxm6000
   IMAGES :=
   ARTIFACTS :=

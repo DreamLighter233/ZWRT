@@ -3,7 +3,8 @@
  * Device Tree for China Mobile FXM6000 (Fanxing / CMCC FTTR Wi-Fi 6 master
  * gateway, ZX279133 + 256 MiB parallel Denali NAND)
  *
- * Verified board facts (OEM U-Boot V6F4.AA1.02 `printenv` / `mtd list`):
+ * Verified board facts (OEM U-Boot V6F4.AA1.02 printenv / mtd list, OEM
+ * backup bdinfo and DTB, and measurements on the running RAM image):
  *  - SoC:      ZTE ZXIC ZX279133 (dual Cortex-A53), ttyAMA0 @ 115200
  *  - RAM:      512 MiB DDR @ 0x80000000
  *  - Flash:    256 MiB parallel NAND on &nand (Denali, 128 KiB eraseblock,
@@ -30,19 +31,27 @@
  *                                         mtdparts, left unallocated)
  *  - Boot:     OEM `zxboot`, bootargs carry "0x200000 0x0 0x83 0x83" and
  *              UpModeInfo=0x00000040 (kernel0 slot is the active OEM slot).
- *
- * CANDIDATE hardware blocks, copied from the capability-similar ZX279133
- * FTTR master reference (ZTE G7615V2) and NOT yet measured on FXM6000:
- *  - 1x 2.5GbE Realtek RTL8226B / RTL8221B (C45 @ MDIO0 PHY1) on a ZX279201
- *    companion switch (SSP0 + 10GBASE-R UNI SerDes), 3x 1G internal GE PHYs
- *    (MDIO0 0xb..0xd), dual xHCI USB, MT7916 DBDC Wi-Fi 6 on PCIe0/1 with a
- *    32 MiB WOE window @ 0x93000000.
- *  - No PHY reset GPIO and no SSP0 pin re-mux are declared: the reset line
- *    has not been measured on FXM6000. If the first boot shows the 2.5G PHY
- *    stuck in reset, measure it and add reset-gpios here.
+ *  - 2.5G lan1: Motorcomm YT8821C 2.5GBASE-T PHY (C45 PHY ID 0x4f51ea10,
+ *              confirmed by OEM bdinfo user_outerphy_desc=<5 5>, OEM
+ *              g_outerphy table and by bit-banging MDIO1 on the running RAM
+ *              image: after pulsing gpio1.6 low, MDIO1 address 5 returns
+ *              0x4f51 / 0xea10). It sits on MDIO1 (0x14f02000, pins
+ *              p2-0/p2-1) at address 5, reset GPIO gpio1.6 (p1-7),
+ *              active-low (OEM bdinfo zx279201-reset-gpio=<&gpio1 6 1>).
+ *              Its MAC is the ZX279201 companion switch XMAC3 in 2500BASE-X
+ *              mode, reached over SSP0 CS0 in spi-cpha + split-write mode
+ *              with an XMAC0 10GBASE-R return conduit (OEM chip ID 201d).
+ *  - 1G ports: 3x internal GE PHYs 0xb..0xd on MDIO0 -> lan2..lan4.
+ *  - FTTR downlink: same ZX279201 companion mini-OLT + UX3326 BoB as the
+ *              G7615V2 family (OEM olt_bob_type=0x0f). The BoB I2C bus is on
+ *              pins p0-8/p0-9 (implemented as i2c-gpio so zte-fttrd binds
+ *              exactly as on G7615V2); UX3326 reset is ZX279201 GPIO6
+ *              active-low; fttr0 is exposed by zte,companion-miniolt +
+ *              zte,companion-fttr on &nppt.
+ *  - Wi-Fi:    MediaTek MT7916 Wi-Fi 6 DBDC on PCIe0/1 with a 32 MiB WOE
+ *              window @ 0x93000000; dual xHCI USB.
  * Deliberately NOT described (unmeasured, do not guess GPIOs):
- *  - front-panel LEDs / buttons, BOSA txp-gpios and pad-cfg, FTTR downstream
- *    mini-OLT port (port@2 stays disabled), VoIP SLIC.
+ *  - front-panel LEDs / buttons, BOSA txp-gpios / pad-cfg, VoIP SLIC.
  */
 /dts-v1/;
 
@@ -54,7 +63,7 @@
 
 	reserved-memory {
 		/*
-		 * Dedicated 32 MiB Wi-Fi WOE offload window (MT7916 candidate).
+		 * Dedicated 32 MiB Wi-Fi WOE offload window (MT7916).
 		 */
 		woe_ddr_reserved: buffer@93000000 {
 			reg = <0x0 0x93000000 0x0 0x02000000>;
@@ -72,16 +81,32 @@
 		};
 	};
 
+	/*
+	 * Downstream FTTR mini-OLT UX3326 BoB I2C bus on p0-8 (SCL, gpio0.9) /
+	 * p0-9 (SDA, gpio0.10). Node name intentionally omits "pon" so upstream
+	 * zte_find_pon_i2c_bus() never confuses UX3326 with the upstream BOSA.
+	 */
+	fttr_i2c: i2c-fttr-bob {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpio0 10 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpio0 9 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fttr_i2c_pins>;
+	};
+
 	soc {
 		/*
-		 * Hardware metadata fallback for zte-pon-tools. The OEM
-		 * board_info_id (vid) has not been read back yet, so leave it
-		 * unset; BOSA auto-detection stays authoritative (no hardcoded
-		 * optical_info_vendor).
+		 * OEM bdinfo values read from the default OEM DTB (vid
+		 * 0x01080440), kept vendor-neutral for optical BOSA detection.
 		 */
 		bdinfo@0 {
 			compatible = "zxic,zx279133-board", "zxic,zx-board";
-			board_info_name = "FXM6000";
+			board_info_id = <0x1080440>;
+			board_info_name = "ZXHN_FTTR_133_HX6_FM1", "V6.0";
+			outerphy_desc_name = "", "phy_YT8821", "";
 		};
 	};
 };
@@ -90,10 +115,30 @@
 	status = "okay";
 };
 
+/* Release p0-8/p0-9 from PWM so fttr_i2c can use them (p0-13 = PWM0). */
+&pwm_pins {
+	pins = "p0-13";
+};
+
+&pinctrl {
+	fttr_i2c_pins: fttr-i2c-pins {
+		pins = "p0-8", "p0-9";
+		function = "gpio";
+	};
+};
+
 /*
- * CANDIDATE: 2.5G user port (lan1) behind a ZX279201 companion switch at
- * SSP0 CS0, SoC XMAC0/UNI SerDes running 10GBASE-R with companion tagging.
- * SSP0 keeps all five default pins; no PHY reset GPIO is claimed.
+ * OEM FTTR/I2C pin plan uses only four SSP0 lines (p1-0, p1-2..p1-4);
+ * release p1-1 (gpio1.0) for the same strict pinmux safe layout as G7615V2.
+ */
+&ssp0_pins {
+	pins = "p1-0", "p1-2", "p1-3", "p1-4";
+};
+
+/*
+ * 2.5G user port (lan1) behind the ZX279201 companion switch at SSP0 CS0.
+ * XMAC0 is the 10GBASE-R CPU conduit; XMAC3 is 2500BASE-X to the YT8821C;
+ * the companion also provides the FTTR downstream mini-OLT (fttr0).
  */
 &ssp0 {
 	status = "okay";
@@ -105,7 +150,12 @@
 		spi-cpha;
 		zte,split-write;
 		zte,frame-gap-us = <12>;
-		phy-handle = <&rtl8221b>;
+		zte,miniolt-enable;
+		phy-handle = <&yt8821>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		zte,fttr-i2c = <&fttr_i2c>;
+		ux3326-reset-gpios = <&zx279201 6 GPIO_ACTIVE_LOW>;
 
 		ports {
 			#address-cells = <1>;
@@ -121,48 +171,63 @@
 				};
 			};
 
-			/* XMAC2: downstream FTTR mini-OLT channel (unmeasured). */
+			/* XMAC2: downstream FTTR mini-OLT channel (handled by fttr0). */
 			port@2 {
 				reg = <2>;
 				phy-mode = "10gbase-r";
 				status = "disabled";
 			};
 
-			/* XMAC3: 2.5G RTL8226B/RTL8221B user port (lan1). */
+			/* XMAC3: 2.5G YT8821C user port (lan1). */
 			zx201_lan: port@3 {
 				reg = <3>;
 				label = "lan1";
 				phy-mode = "2500base-x";
-				phy-handle = <&rtl8221b>;
+				phy-handle = <&yt8821>;
 			};
 		};
 	};
 };
 
+/*
+ * MDIO0 keeps the SoC-internal GE PHYs (0xb..0xd -> lan2..lan4); the 2.5G
+ * PHY is NOT here on FXM6000 (unlike G7615V2).
+ */
 &mdio0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&mdio0_pins>;
 	status = "okay";
+};
 
-	/*
-	 * CANDIDATE: Realtek RTL8226B / RTL8221B 2.5GbE PHY at MDIO0 C45
-	 * address 1 (alternate ZX279051 BOM: compatible
-	 * "ethernet-phy-id0000.84b9"). No reset-gpios until measured.
-	 */
-	rtl8221b: ethernet-phy@1 {
+/*
+ * 2.5G PHY bus: Motorcomm YT8821C (C45 ID 0x4f51ea10) at address 5 on MDIO1
+ * (p2-0/p2-1). Reset is gpio1.6 (p1-7), active-low, 50 ms low pulse with
+ * 300 ms recovery before the C45 probe.
+ */
+&mdio1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mdio1_pins>;
+	reset-gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <50000>;
+	reset-post-delay-us = <300000>;
+	status = "okay";
+
+	yt8821: ethernet-phy@5 {
 		compatible = "ethernet-phy-ieee802.3-c45";
-		reg = <0x1>;
+		reg = <0x5>;
 	};
 };
 
-&mdio1 {
-	status = "disabled";
-};
-
+/*
+ * Shared SoC XMAC0/XPCS0/uni_serdes 10GBASE-R trunk to ZX279201: UNI57 (lan1
+ * 2.5G) and UNI56 (fttr0 downstream mini-OLT).
+ */
 &nppt {
 	label = "eth0";
 	zte,companion-port;
 	zte,companion-lan = <&zx201_lan>;
+	zte,companion-miniolt;
+	zte,companion-fttr;
 	phy-mode = "10gbase-r";
 
 	fixed-link {

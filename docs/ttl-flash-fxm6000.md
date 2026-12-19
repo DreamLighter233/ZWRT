@@ -8,13 +8,15 @@
   - 内存：`512 MiB` DDR（平台默认内存节点 `0x80000000..0xa0000000`）
   - 闪存：`256 MiB` **并行 NAND**（`nand@01000000`，`denali-nand-dt`，擦除块 `128 KiB`、页 `2 KiB`、OOB `64 B`、ECC `4 bit / 512 B`、可用 OOB `30 B`）
   - 引导：原厂 `bootcmd=zxboot`；`bootargs` 携带 `0x200000 0x0 0x83 0x83` 与 `UpModeInfo=0x00000040`
-- **候选硬件（尚未在 FXM6000 实机采集，按能力相近的 `G7615V2` 参考设计预置，需首启 `dmesg` 核实）**：
-  - 1× 2.5G `RTL8226B` / `RTL8221B`（`MDIO0` C45 PHY1）经 `ZX279201` 伴随桥（`SSP0` + 10GBASE-R UNI SerDes）
+- **已确认硬件**（原厂备份 DTB/内核/`kmodule`、OEM 脚本与运行中 RAM 镜像实测）：
+  - 1× 2.5G **Motorcomm YT8821C**（C45 PHY ID `0x4f51ea10`，`bdinfo` `outerphy_desc_name="phy_YT8821"`、`user_outerphy_desc=<5 5>`，实机经 MDIO1 地址 5 读回 `0x4f51/0xea10`）：挂在 **`MDIO1`**（`0x14f02000`，引脚 `p2-0`/`p2-1`）地址 `5`，复位脚 **`gpio1.6`**（`p1-7`，低有效），经 `ZX279201` 伴随桥（`SSP0 CS0` + XMAC0 10GBASE-R 回传 + XMAC3 2500BASE-X）接到 `lan1`
   - 3× 1G 内置 GE PHY（`MDIO0` `0xb..0xd` → `lan2..lan4`）
   - 双 USB xHCI（`&usb2` / `&usb3`）
   - `MT7916` DBDC Wi-Fi 6（`PCIe0/1` + `32 MiB` WOE `@ 0x93000000`，`kmod-mt7915e` + `zte-wlan-caldata`）
   - 上行 `XG-PON` BOSA 位于 `I2C0` 默认引脚（`gpio0.7` SCL / `gpio0.8` SDA）
-- **明确未描述（未采集，不做猜测）**：前面板 LED / 按键、`BOSA txp-gpios` 与 `pad-cfg`、FTTR 下行 `mini-OLT`（`port@2` 保持 `disabled`）、VoIP SLIC
+  - **FTTR 下行 mini-OLT**：`ZX279201` 伴随桥 + `UX3326` BoB（I2C `p0-8`/`p0-9`，以 `i2c-gpio` 实现；`UX3326` 复位为 `ZX279201` GPIO6 低有效；`&nppt` 声明 `zte,companion-miniolt` / `zte,companion-fttr` 暴露 `fttr0`，板级包含 `zte-fttrd` / `zte-meshd`）
+  - 已启用内核 `CONFIG_MOTORCOMM_PHY=y`（驱动 YT8821C）
+- **明确未描述（未采集，不做猜测）**：前面板 LED / 按键、`BOSA txp-gpios` 与 `pad-cfg`、VoIP SLIC
 
 ---
 
@@ -111,7 +113,8 @@ zte-ponctl status
 
 判读要点（候选硬件与实机不符时按实际 `dmesg` 调整 `zx279133-cmcc-fxm6000.dts`）：
 
-- **2.5G 口**：若 `lan1` 无 PHY 或 `zx279201` 未探测到，说明本机不是 `ZX279201` 伴随桥方案，而是直连 2.5G PHY（参照 `zx279133-zte-f7615mv3.dts` / `zx279133-cmdc-hx5-9salite.dts` 改写 `&nppt`/`&mdio*`）。
+- **2.5G 口**：应看到 `ZX279201 management interface, chip ID 201d0000`、`lan1: companion 2.5G port registered (UNI57, 2500BASE-X)`，且 `lan1` 绑定 `Motorcomm YT8821` 驱动（C45 地址 5）；若 PHY 仍为 `Generic Clause 45 PHY`，检查 `gpio1.6` 复位与 `MDIO1`（`p2-0`/`p2-1`）引脚复用。
+- **FTTR 下行**：`ip link` 应出现 `fttr0`；`/sys/bus/spi/devices/*/miniolt_power` 由 `zte-fttrd` 控制；上行 BOSA 与下行 `UX3326`（`p0-8`/`p0-9`）各自独立。
 - **Wi-Fi**：`lspci` 应出现 `14c3:7906` / `14c3:790a`（MT7916）；若为其它芯片则替换 `DEVICE_PACKAGES` 与 `&pcie*`/`&woe`。
 - **PON**：`pon_i2c` 若不在 `gpio0.7/0.8`，按实测 I2C 总线改 `&pon_i2c`；`txp-gpios` / `pad-cfg` 待实测后再补，当前未声明。
 - **LED / 按键**：当前刻意未声明，避免误驱未确认的 GPIO。
@@ -120,4 +123,4 @@ zte-ponctl status
 
 ## 五、为什么没有持久化固件
 
-本机型目前只采集到 U-Boot 环境与 `mtd list`，尚未采集 `board_info_id`、BOSA 总线/校准、2.5G PHY 拓扑与复位脚、前面板 LED 等实机真值，也不清楚原厂 `zxboot` 的签名/校验链行为。按 ZWRT 新机型规范，首阶段只提供**全只读、纯内存**的 `initramfs.itb` 用于验证启动、分区识别与硬件探测；待实机核验完成后再评估是否开放可写分区与 `sysupgrade`。
+本机型已从原厂备份确认 `board_info_id`（`0x01080440`）、2.5G PHY（`YT8821C` @ MDIO1/5，复位 `gpio1.6`）与 FTTR 下行 `ZX279201`+`UX3326` 配置，但仍不清楚原厂 `zxboot` 的签名/校验链行为，且前面板 LED、上行光口 `txp-gpios`/`pad-cfg` 尚未采集。按 ZWRT 新机型规范，当前仍只提供**全只读、纯内存**的 `initramfs.itb` 用于验证启动、分区识别与硬件探测；待实机完整核验后再评估是否开放可写分区与 `sysupgrade`。

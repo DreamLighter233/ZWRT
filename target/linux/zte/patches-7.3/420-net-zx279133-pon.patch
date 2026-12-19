@@ -329,7 +329,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +#endif /* _UAPI_LINUX_ZTE_PON_H */
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-pon.c
-@@ -0,0 +1,9047 @@
+@@ -0,0 +1,9052 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 Native Optical PON Driver (npu-pon.ko, ABI v2.0)
@@ -1352,9 +1352,14 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		 *  - 0x00068 BIT(1) = Rogue ONU detector enable
 +		 *  - 0x00068 BIT(2) = GPON TX BEN enable
 +		 *  - 0x00068 BIT(3) = Optical power disable (0 = normal)
++		 *  - 0x980ec BIT(0) = BEN polarity; DCMG150's stock GPON path
++		 *    sets polar BEN = 1, opted in via zte,gpon-ben-polarity-high
 +		 */
 +		val = readl(pon->pon_base + 0x980ec);
-+		writel(val & ~BIT(0), pon->pon_base + 0x980ec);
++		if (pon->gpon_ben_polarity_high)
++			writel(val | BIT(0), pon->pon_base + 0x980ec);
++		else
++			writel(val & ~BIT(0), pon->pon_base + 0x980ec);
 +
 +		val = readl(pon->pon_base + 0x980e8);
 +		writel((val & ~0xffffU) | tx_cfg, pon->pon_base + 0x980e8);
@@ -6295,7 +6300,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +	{
 +		u32 gpon_irq = readl(pon->pon_base + 0x80000) & 0x1ffU;
 +		u32 gpon_rx_st = readl(pon->pon_base + 0x84014);
-+		/* OEM zte_gpon.ko s_alarmMapTbl / zte_api_gp_get_rx_lof_stat: BIT(4)==1 is LOF */
++		/* OEM zte_gpon.ko: 0x84014 BIT(4)==1 is LOF, BIT(4)==0 is PSync locked */
 +		bool gpon_sync = opt_ok && !(gpon_rx_st & BIT(4));
 +
 +		if (gpon_irq)
@@ -7435,7 +7440,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		} else if (pon->pon_mode == ZTE_PON_MODE_GPON) {
 +			u32 rx_st = readl(pon->pon_base + 0x84014);
 +
-+			/* OEM zte_api_gp_get_rx_lof_stat (eor 0x10): BIT(4)==0 means PSync locked */
++			/* OEM zte_gpon.ko: 0x84014 BIT(4)==1 is LOF, BIT(4)==0 is PSync locked */
 +			info->ds_synced = (serdes_ok && !info->rx_los &&
 +					   info->cdr_locked &&
 +					   !(rx_st & BIT(4))) ? 1 : 0;

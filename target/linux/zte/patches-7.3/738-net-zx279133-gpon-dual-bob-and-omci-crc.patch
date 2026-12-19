@@ -25,6 +25,9 @@ zte_gpon.ko and np.ko:
 - Auto-detect XG-PON APD boost enable polarity (xgpon-apd-gpios + zte,pri-i2c)
   via unbanked primary BoB A2h 0x51:0x68..0x6e when SerDes RX stays in LOS,
   supporting opposite hardware polarities across G7615AV5 2024/2026 batches.
+- Allow the GPON TX BEN polarity to be selected per board with
+  zte,gpon-ben-polarity-high; DCMG150 needs the stock `set gpon polar ben 1`
+  path even though it uses an auxiliary GPON BOSA.
 
 ---
 --- a/drivers/net/ethernet/zte/zx279133-pon.h
@@ -71,6 +74,7 @@ zte_gpon.ko and np.ko:
  	u32 gpon_serdes_a0;
 +	bool has_aux_gpon_bob;
 +	bool aux_gpon_tx_synced;
++	bool gpon_ben_polarity_high;
 +	bool has_xgpon_apd_prop;
 +	bool xgpon_apd_high;
 +	bool xgpon_apd_dark_logged;
@@ -1309,7 +1313,9 @@ zte_gpon.ko and np.ko:
 +		 */
 +		if (!pon->is_zx279132) {
 +			val = readl(pon->pon_base + 0x980ec);
-+			if (pon->has_aux_gpon_bob)
++			/* DCMG150 opts into the stock polar BEN = 1 path via DT property. */
++			if (pon->has_aux_gpon_bob &&
++			    !pon->gpon_ben_polarity_high)
 +				val &= ~BIT(0);
 +			else
 +				val |= BIT(0);
@@ -2854,6 +2860,8 @@ zte_gpon.ko and np.ko:
 +	pon->gpon_i2c_np = of_parse_phandle(dev->of_node, "zte,gpon-i2c", 0);
 +	if (pon->gpon_i2c_np || pon->gpon_txp || pon->gpon_mux)
 +		pon->has_aux_gpon_bob = true;
++	pon->gpon_ben_polarity_high =
++		of_property_read_bool(dev->of_node, "zte,gpon-ben-polarity-high");
 +	ret = devm_add_action_or_reset(dev, zx279133_pon_release_i2c, pon);
 +	if (ret)
 +		return ret;

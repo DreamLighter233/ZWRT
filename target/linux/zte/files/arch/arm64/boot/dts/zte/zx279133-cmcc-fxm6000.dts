@@ -50,16 +50,132 @@
  *              zte,companion-fttr on &nppt.
  *  - Wi-Fi:    MediaTek MT7916 Wi-Fi 6 DBDC on PCIe0/1 with a 32 MiB WOE
  *              window @ 0x93000000; dual xHCI USB.
+ *  - LEDs:     13 individual active-low GPIO LEDs (NOT the G7615AV5 16-bit
+ *              shift register): power=gpio1.4, pon=gpio3.15, los=gpio2.2,
+ *              net=gpio1.12, wlan=gpio4.1, wps=gpio1.0 (p1-1, released from
+ *              SSP0), usb=gpio2.6, phone=gpio1.5, fttr=gpio1.11,
+ *              lan1..lan4=gpio4.2..gpio4.5 (OEM led_lan0..3, led-id 0..3 ->
+ *              logical LAN1..LAN4; the physical RJ45 order 4..1 does not
+ *              change the OEM GPIO-to-port mapping).
  * Deliberately NOT described (unmeasured, do not guess GPIOs):
- *  - front-panel LEDs / buttons, BOSA txp-gpios / pad-cfg, VoIP SLIC.
+ *  - front-panel buttons, BOSA txp-gpios / pad-cfg, VoIP SLIC.
  */
 /dts-v1/;
+
+#include <dt-bindings/leds/common.h>
 
 #include "zx279133-xgpon-onu.dtsi"
 
 / {
 	model = "CMCC FXM6000";
 	compatible = "cmcc,fxm6000", "zte,zx279133";
+
+	aliases {
+		led-boot = &led_power;
+		led-failsafe = &led_power;
+		led-running = &led_power;
+		led-upgrade = &led_power;
+	};
+
+	/* Front-panel LEDs: 13 discrete GPIOs per OEM DTB zxic,zx-leds. */
+	leds {
+		compatible = "gpio-leds";
+
+		led_power: led-power {
+			function = LED_FUNCTION_POWER;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led-pon {
+			function = "pon";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio3 15 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-los {
+			function = "los";
+			color = <LED_COLOR_ID_RED>;
+			gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-net {
+			function = "net";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 12 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-wlan {
+			function = LED_FUNCTION_WLAN;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 1 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "phy0tpt";
+			default-state = "off";
+		};
+
+		led-wps {
+			function = LED_FUNCTION_WPS;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-usb {
+			function = LED_FUNCTION_USB;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio2 6 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "usbport";
+			trigger-sources = <&usb2_port1>, <&usb3_port1>;
+			default-state = "off";
+		};
+
+		led-phone {
+			function = "phone";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-fttr {
+			function = "fttr";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		/* OEM led_lan0..3 (led-id 0..3) = logical LAN1..LAN4. */
+		led-lan1 {
+			function = "lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 2 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-lan2 {
+			function = "lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 3 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-lan3 {
+			function = "lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 4 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-lan4 {
+			function = "lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 5 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
 
 	reserved-memory {
 		/*

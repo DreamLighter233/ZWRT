@@ -16,7 +16,8 @@
   - 上行 `XG-PON` BOSA 位于 `I2C0` 默认引脚（`gpio0.7` SCL / `gpio0.8` SDA）
   - **FTTR 下行 mini-OLT**：`ZX279201` 伴随桥 + `UX3326` BoB（I2C `p0-8`/`p0-9`，以 `i2c-gpio` 实现；`UX3326` 复位为 `ZX279201` GPIO6 低有效；`&nppt` 声明 `zte,companion-miniolt` / `zte,companion-fttr` 暴露 `fttr0`，板级包含 `zte-fttrd` / `zte-meshd`）
   - 已启用内核 `CONFIG_MOTORCOMM_PHY=y`（驱动 YT8821C）
-- **明确未描述（未采集，不做猜测）**：前面板 LED / 按键、`BOSA txp-gpios` 与 `pad-cfg`、VoIP SLIC
+  - **前面板 LED**：13 路独立低有效 GPIO LED（非 G7615AV5 的 16 位移位寄存器）：`power=gpio1.4`、`pon=gpio3.15`、`los=gpio2.2`、`net=gpio1.12`、`wlan=gpio4.1`、`wps=gpio1.0`（`p1-1`，已从 `SSP0` 释放）、`usb=gpio2.6`（`usbport` 触发）、`phone=gpio1.5`、`fttr=gpio1.11`、`lan1..lan4=gpio4.2..gpio4.5`（OEM `led_lan0..3`，`led-id 0..3` → 逻辑 LAN1..LAN4）
+- **明确未描述（未采集，不做猜测）**：前面板按键、`BOSA txp-gpios` 与 `pad-cfg`、VoIP SLIC
 
 ---
 
@@ -117,10 +118,10 @@ zte-ponctl status
 - **FTTR 下行**：`ip link` 应出现 `fttr0`；`/sys/bus/spi/devices/*/miniolt_power` 由 `zte-fttrd` 控制；上行 BOSA 与下行 `UX3326`（`p0-8`/`p0-9`）各自独立。
 - **Wi-Fi**：`lspci` 应出现 `14c3:7906` / `14c3:790a`（MT7916）；若为其它芯片则替换 `DEVICE_PACKAGES` 与 `&pcie*`/`&woe`。
 - **PON**：`pon_i2c` 若不在 `gpio0.7/0.8`，按实测 I2C 总线改 `&pon_i2c`；`txp-gpios` / `pad-cfg` 待实测后再补，当前未声明。
-- **LED / 按键**：当前刻意未声明，避免误驱未确认的 GPIO。
+- **LED / 按键**：LED 已按原厂 `zxic,zx-leds` 节点转为 `gpio-leds`（13 路，见上）；`/sys/class/leds/` 应出现 `green:power`、`green:pon`、`red:los`、`green:net`、`green:wlan`、`green:wps`、`green:usb`、`green:phone`、`green:fttr`、`green:lan1..lan4`。按键（原厂 `restore=gpio0.0`、`wps=gpio1.7`、`ledctl=gpio2.3`）暂未声明。
 
 ---
 
 ## 五、为什么没有持久化固件
 
-本机型已从原厂备份确认 `board_info_id`（`0x01080440`）、2.5G PHY（`YT8821C` @ MDIO1/5，复位 `gpio1.6`）与 FTTR 下行 `ZX279201`+`UX3326` 配置，但仍不清楚原厂 `zxboot` 的签名/校验链行为，且前面板 LED、上行光口 `txp-gpios`/`pad-cfg` 尚未采集。按 ZWRT 新机型规范，当前仍只提供**全只读、纯内存**的 `initramfs.itb` 用于验证启动、分区识别与硬件探测；待实机完整核验后再评估是否开放可写分区与 `sysupgrade`。
+本机型已从原厂备份确认 `board_info_id`（`0x01080440`）、2.5G PHY（`YT8821C` @ MDIO1/5，复位 `gpio1.6`）、FTTR 下行 `ZX279201`+`UX3326` 配置与前面板 13 路 GPIO LED，但仍不清楚原厂 `zxboot` 的签名/校验链行为，且前面板按键、上行光口 `txp-gpios`/`pad-cfg` 尚未采集。按 ZWRT 新机型规范，当前仍只提供**全只读、纯内存**的 `initramfs.itb` 用于验证启动、分区识别与硬件探测；待实机完整核验后再评估是否开放可写分区与 `sysupgrade`。

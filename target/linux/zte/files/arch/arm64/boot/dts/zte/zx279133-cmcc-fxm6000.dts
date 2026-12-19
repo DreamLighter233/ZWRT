@@ -9,26 +9,27 @@
  *  - RAM:      512 MiB DDR @ 0x80000000
  *  - Flash:    256 MiB parallel NAND on &nand (Denali, 128 KiB eraseblock,
  *              2 KiB page, 64 B OOB, 4-bit ECC / 512 B step, 30 B OOB free).
- *              OEM mtdparts layout, mapped 1:1 below; EVERY partition is
- *              read-only and &nand itself is put into the driver's read-only
- *              mode (bbt-use-ram inherited from zx279133.dtsi), so a RAM
- *              boot can not program or erase the NAND at all:
- *                0x00000000..0x00200000  boot            2 MiB
- *                0x00200000..0x02200000  kernel0        32 MiB
- *                0x02200000..0x04200000  kernel1        32 MiB
- *                0x04200000..0x04800000  others          6 MiB
- *                0x04800000..0x04c00000  parameter tags  4 MiB
- *                0x04c00000..0x05400000  usercfg         8 MiB
- *                0x05400000..0x05800000  middleware      4 MiB
- *                0x05800000..0x05c00000  wlan            4 MiB
- *                0x05c00000..0x05e00000  phoneapp0       2 MiB
- *                0x05e00000..0x06000000  phoneapp1       2 MiB
- *                0x06000000..0x08d00000  osgi0          45 MiB
- *                0x08d00000..0x0ba00000  osgi1          45 MiB
- *                0x0ba00000..0x0f560000  plugin_data  59.375 MiB
- *                0x0f560000..0x0f600000  GN25L95_datas 640 KiB
- *                0x0f600000..0x10000000  10 MiB tail (absent from OEM
- *                                         mtdparts, left unallocated)
+ *              OEM mtdparts layout preserved 1:1, but for the persistent
+ *              zxboot-ubi scheme: boot / others / parameter tags / usercfg /
+ *              middleware / wlan / GN25L95_datas stay read-only;
+ *              kernel0 is reclaimed as ubiconcat0 (32 MiB @0x200000, stock
+ *              zxboot skips UBI and boots kernel1), kernel1 is the pure-FIT
+ *              slot (32 MiB @0x2200000), and phoneapp0/1 + osgi0/1 +
+ *              plugin_data merge into ubiconcat1 (153.375 MiB @0x5c00000).
+ *              The mtd-concat "ubi" master exposes 185.375 MiB shared dynamic
+ *              rootfs + rootfs_data. The trailing 10 MiB after 0x0f600000 is
+ *              outside the OEM table and stays unallocated.
+ *                0x00000000..0x00200000  boot            2 MiB (RO)
+ *                0x00200000..0x02200000  ubiconcat0       32 MiB (kernel0)
+ *                0x02200000..0x04200000  kernel1          32 MiB (pure FIT)
+ *                0x04200000..0x04800000  others          6 MiB (RO)
+ *                0x04800000..0x04c00000  parameter tags  4 MiB (RO)
+ *                0x04c00000..0x05400000  usercfg         8 MiB (RO)
+ *                0x05400000..0x05800000  middleware      4 MiB (RO)
+ *                0x05800000..0x05c00000  wlan            4 MiB (RO)
+ *                0x05c00000..0x0f560000  ubiconcat1    153.375 MiB
+ *                                         (phoneapp0/1, osgi0/1, plugin_data)
+ *                0x0f560000..0x0f600000  GN25L95_datas 640 KiB (RO)
  *  - Boot:     OEM `zxboot`, bootargs carry "0x200000 0x0 0x83 0x83" and
  *              UpModeInfo=0x00000040 (kernel0 slot is the active OEM slot).
  *  - 2.5G lan1: Motorcomm YT8821C 2.5GBASE-T PHY (C45 PHY ID 0x4f51ea10,
@@ -206,6 +207,28 @@
 			gpios = <&gpio2 3 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_STOP>;
 			debounce-interval = <60>;
+		};
+	};
+
+	/*
+	 * Virtual 185.375 MiB UBI spanning the reclaimed OEM kernel0 slot and
+	 * the merged phoneapp/osgi/plugin region (same zxboot-ubi scheme as
+	 * STAR SG350H / CMDC HX5-9saLite / Skyworth SK-D840N).
+	 */
+	ubi-concat {
+		compatible = "mtd-concat";
+		devices = <&ubiconcat0 &ubiconcat1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0b960000>;
+			};
 		};
 	};
 
@@ -399,13 +422,12 @@
 };
 
 /*
- * Parallel Denali NAND, OEM partition layout. `read-only;` on the controller
- * plus the inherited `bbt-use-ram;` makes the Denali driver reject every
- * program/erase operation and register the flash and all sub-partitions
- * without MTD_WRITEABLE.
+ * Parallel Denali NAND: persistent zxboot-ubi layout. boot, others, parameter
+ * tags, usercfg, middleware, wlan and GN25L95_datas stay read-only so factory
+ * MAC/SN, optical/Wi-Fi calibration and OEM metadata are never touched. The
+ * inherited bbt-use-ram keeps the on-flash BBT out of NAND.
  */
 &nand {
-	read-only;
 	status = "okay";
 
 	nand@0 {
@@ -424,18 +446,22 @@
 				read-only;
 			};
 
-			partition@200000 {
-				label = "kernel0";
+			/*
+			 * Reclaimed OEM kernel0 (32 MiB). Stock zxboot scans
+			 * kernel0 for 0x99999999 magic, skips UBI ("UBI#"),
+			 * and boots kernel1 @ 0x02200000.
+			 */
+			ubiconcat0: partition@200000 {
+				label = "ubiconcat0";
 				reg = <0x00200000 0x02000000>;
-				read-only;
 			};
 
 			partition@2200000 {
 				label = "kernel1";
 				reg = <0x02200000 0x02000000>;
-				read-only;
 			};
 
+			/* UpModeInfo/BootImageNum and ZXICVID (0x01080481). */
 			partition@4200000 {
 				label = "others";
 				reg = <0x04200000 0x00600000>;
@@ -466,36 +492,16 @@
 				read-only;
 			};
 
-			partition@5c00000 {
-				label = "phoneapp0";
-				reg = <0x05c00000 0x00200000>;
-				read-only;
+			/*
+			 * Merged OEM phoneapp0/1 (4M) + osgi0/1 (90M) +
+			 * plugin_data (59.375M) = 153.375 MiB contiguous span.
+			 */
+			ubiconcat1: partition@5c00000 {
+				label = "ubiconcat1";
+				reg = <0x05c00000 0x09960000>;
 			};
 
-			partition@5e00000 {
-				label = "phoneapp1";
-				reg = <0x05e00000 0x00200000>;
-				read-only;
-			};
-
-			partition@6000000 {
-				label = "osgi0";
-				reg = <0x06000000 0x02d00000>;
-				read-only;
-			};
-
-			partition@8d00000 {
-				label = "osgi1";
-				reg = <0x08d00000 0x02d00000>;
-				read-only;
-			};
-
-			partition@ba00000 {
-				label = "plugin_data";
-				reg = <0x0ba00000 0x03b60000>;
-				read-only;
-			};
-
+			/* JFFS2 BOSA optical calibration batch data. */
 			partition@f560000 {
 				label = "GN25L95_datas";
 				reg = <0x0f560000 0x000a0000>;

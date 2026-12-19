@@ -1,4 +1,4 @@
-name: Build CMCC FXM6000 (RAM-only initramfs)
+name: Build CMCC FXM6000 (initramfs + sysupgrade)
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: ZX279133 / cmcc_fxm6000 - RAM-only initramfs
+    name: ZX279133 / cmcc_fxm6000 - initramfs + sysupgrade
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -69,24 +69,31 @@ jobs:
         run: |
           make -j$(nproc) || make -j1 V=s
 
-      - name: Verify RAM-only artifacts
+      - name: Verify initramfs + sysupgrade artifacts
         run: |
           echo "=== build artifacts ==="
           ls -lh bin/targets/zte/zx279133/
           itb=$(ls bin/targets/zte/zx279133/*cmcc_fxm6000*initramfs.itb)
+          sysup=$(ls bin/targets/zte/zx279133/*cmcc_fxm6000*squashfs-sysupgrade.bin)
           echo "INITRAMFS_IMAGE=$itb"
+          echo "SYSUPGRADE_IMAGE=$sysup"
           test -s "$itb"
-          # RAM-only stage: a sysupgrade image must never be produced for this profile.
-          if ls bin/targets/zte/zx279133/*fxm6000*sysupgrade* >/dev/null 2>&1; then
-            echo "ERROR: unexpected sysupgrade image for RAM-only fxm6000 profile"
-            exit 1
+          test -s "$sysup"
+          # The sysupgrade tar must carry a kernel slot and a rootfs payload.
+          if [ "$(dd if="$sysup" bs=2 count=1 2>/dev/null | xxd -p)" = "1f8b" ]; then
+            tar_listing=$(gzip -dc "$sysup" | tar tf - 2>/dev/null || true)
+          else
+            tar_listing=$(tar tf "$sysup" 2>/dev/null || true)
           fi
-          echo "RAM-only check OK: no sysupgrade image"
+          echo "$tar_listing" | grep -E '^sysupgrade-[^/]+/$' >/dev/null
+          echo "$tar_listing" | grep -E '^sysupgrade-[^/]+/kernel$' >/dev/null
+          echo "$tar_listing" | grep -E '^sysupgrade-[^/]+/root$' >/dev/null
+          echo "initramfs + sysupgrade check OK"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: cmcc-fxm6000-ramboot-artifacts
+          name: cmcc-fxm6000-artifacts
           path: bin/targets/zte/zx279133/
           if-no-files-found: error
           retention-days: 90

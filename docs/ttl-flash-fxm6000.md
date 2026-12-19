@@ -14,7 +14,7 @@
   - 上行 `XG-PON` BOSA 位于 `I2C0` 默认引脚（`gpio0.7/0.8`）
   - **FTTR 下行 mini-OLT**：`ZX279201` 伴随桥 + `UX3326` BoB（I2C `p0-8`/`p0-9`，`i2c-gpio` 实现；`UX3326` 复位为 `ZX279201` GPIO6 低有效；`&nppt` 声明 `zte,companion-miniolt` / `zte,companion-fttr`，板级包含 `zte-fttrd` / `zte-meshd`）
   - 内核已启用 `CONFIG_MOTORCOMM_PHY=y`（驱动 YT8821C）
-  - **前面板 LED**：13 路独立低有效 GPIO LED：`power=gpio1.4`、`pon=gpio3.15`、`los=gpio2.2`、`net=gpio1.12`、`wlan=gpio4.1`、`wps=gpio1.0`（`p1-1`，已从 `SSP0` 释放）、`usb=gpio2.6`、`phone=gpio1.5`、`fttr=gpio1.11`、`lan1..lan4=gpio4.2..gpio4.5`
+  - **前面板 LED**：12 路独立低有效 GPIO LED：`power=gpio1.4`、`pon=gpio3.15`、`los=gpio2.2`、`net=gpio1.12`、`wlan=gpio4.1`、`wps=gpio1.0`（`p1-1`，已从 `SSP0` 释放）、`usb=gpio2.6`、`phone=gpio1.5`、`fttr=gpio1.11`、`lan2..lan4=gpio4.3..gpio4.5`；2.5G `lan1` 插口灯是 `YT8821C` 的 `LED0` 引脚（PHY 节点 `mdio1` 下 `yt8821: ethernet-phy@5` 的 `leds/led@0 { reg = <0>; function = "lan1"; }`，驱动写入 `0xA00C = 0x1E00` 即任意双工链路常亮 + 收发闪烁，`gpio4.2`（原厂 `led_lan0`）未连接任何 LED、不再占用）
   - **前面板按键**：3 路低有效 GPIO 按键（标准 `gpio-keys`）：`reset=gpio0.0`（`KEY_RESTART`）、`wps=gpio1.7`（`KEY_WPS_BUTTON`）、`ledctl=gpio2.3`（`KEY_STOP`）
 - **明确未描述（未采集，不做猜测）**：`BOSA txp-gpios` 与 `pad-cfg`、VoIP SLIC
 

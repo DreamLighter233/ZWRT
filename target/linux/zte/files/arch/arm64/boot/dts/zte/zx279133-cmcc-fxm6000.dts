@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for China Mobile FXM6000 (Fanxing / CMCC FTTR Wi-Fi 6 master
+ * gateway, ZX279133 + 256 MiB parallel Denali NAND)
+ *
+ * Verified board facts (OEM U-Boot V6F4.AA1.02 `printenv` / `mtd list`):
+ *  - SoC:      ZTE ZXIC ZX279133 (dual Cortex-A53), ttyAMA0 @ 115200
+ *  - RAM:      512 MiB DDR @ 0x80000000
+ *  - Flash:    256 MiB parallel NAND on &nand (Denali, 128 KiB eraseblock,
+ *              2 KiB page, 64 B OOB, 4-bit ECC / 512 B step, 30 B OOB free).
+ *              OEM mtdparts layout, mapped 1:1 below; EVERY partition is
+ *              read-only and &nand itself is put into the driver's read-only
+ *              mode (bbt-use-ram inherited from zx279133.dtsi), so a RAM
+ *              boot can not program or erase the NAND at all:
+ *                0x00000000..0x00200000  boot            2 MiB
+ *                0x00200000..0x02200000  kernel0        32 MiB
+ *                0x02200000..0x04200000  kernel1        32 MiB
+ *                0x04200000..0x04800000  others          6 MiB
+ *                0x04800000..0x04c00000  parameter tags  4 MiB
+ *                0x04c00000..0x05400000  usercfg         8 MiB
+ *                0x05400000..0x05800000  middleware      4 MiB
+ *                0x05800000..0x05c00000  wlan            4 MiB
+ *                0x05c00000..0x05e00000  phoneapp0       2 MiB
+ *                0x05e00000..0x06000000  phoneapp1       2 MiB
+ *                0x06000000..0x08d00000  osgi0          45 MiB
+ *                0x08d00000..0x0ba00000  osgi1          45 MiB
+ *                0x0ba00000..0x0f560000  plugin_data  59.375 MiB
+ *                0x0f560000..0x0f600000  GN25L95_datas 640 KiB
+ *                0x0f600000..0x10000000  10 MiB tail (absent from OEM
+ *                                         mtdparts, left unallocated)
+ *  - Boot:     OEM `zxboot`, bootargs carry "0x200000 0x0 0x83 0x83" and
+ *              UpModeInfo=0x00000040 (kernel0 slot is the active OEM slot).
+ *
+ * CANDIDATE hardware blocks, copied from the capability-similar ZX279133
+ * FTTR master reference (ZTE G7615V2) and NOT yet measured on FXM6000:
+ *  - 1x 2.5GbE Realtek RTL8226B / RTL8221B (C45 @ MDIO0 PHY1) on a ZX279201
+ *    companion switch (SSP0 + 10GBASE-R UNI SerDes), 3x 1G internal GE PHYs
+ *    (MDIO0 0xb..0xd), dual xHCI USB, MT7916 DBDC Wi-Fi 6 on PCIe0/1 with a
+ *    32 MiB WOE window @ 0x93000000.
+ *  - No PHY reset GPIO and no SSP0 pin re-mux are declared: the reset line
+ *    has not been measured on FXM6000. If the first boot shows the 2.5G PHY
+ *    stuck in reset, measure it and add reset-gpios here.
+ * Deliberately NOT described (unmeasured, do not guess GPIOs):
+ *  - front-panel LEDs / buttons, BOSA txp-gpios and pad-cfg, FTTR downstream
+ *    mini-OLT port (port@2 stays disabled), VoIP SLIC.
+ */
+/dts-v1/;
+
+#include "zx279133-xgpon-onu.dtsi"
+
+/ {
+	model = "CMCC FXM6000";
+	compatible = "cmcc,fxm6000", "zte,zx279133";
+
+	reserved-memory {
+		/*
+		 * Dedicated 32 MiB Wi-Fi WOE offload window (MT7916 candidate).
+		 */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+
+		/*
+		 * EL3 Secure Monitor / PSCI resident region, kept conservatively
+		 * at the ZX279133 reference address (the provided U-Boot
+		 * bootargs do not carry a patch= parameter).
+		 */
+		secmon_reserved: buffer@9ff70000 {
+			reg = <0x0 0x9ff70000 0x0 0x00090000>;
+			no-map;
+		};
+	};
+
+	soc {
+		/*
+		 * Hardware metadata fallback for zte-pon-tools. The OEM
+		 * board_info_id (vid) has not been read back yet, so leave it
+		 * unset; BOSA auto-detection stays authoritative (no hardcoded
+		 * optical_info_vendor).
+		 */
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_name = "FXM6000";
+		};
+	};
+};
+
+&usb2 {
+	status = "okay";
+};
+
+/*
+ * CANDIDATE: 2.5G user port (lan1) behind a ZX279201 companion switch at
+ * SSP0 CS0, SoC XMAC0/UNI SerDes running 10GBASE-R with companion tagging.
+ * SSP0 keeps all five default pins; no PHY reset GPIO is claimed.
+ */
+&ssp0 {
+	status = "okay";
+
+	zx279201: ethernet-switch@0 {
+		compatible = "zte,zx279201";
+		reg = <0>;
+		spi-max-frequency = <500000>;
+		spi-cpha;
+		zte,split-write;
+		zte,frame-gap-us = <12>;
+		phy-handle = <&rtl8221b>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* XMAC0: CPU-facing 10GBASE-R conduit to SoC XMAC0. */
+			port@0 {
+				reg = <0>;
+				phy-mode = "10gbase-r";
+				fixed-link {
+					speed = <10000>;
+					full-duplex;
+				};
+			};
+
+			/* XMAC2: downstream FTTR mini-OLT channel (unmeasured). */
+			port@2 {
+				reg = <2>;
+				phy-mode = "10gbase-r";
+				status = "disabled";
+			};
+
+			/* XMAC3: 2.5G RTL8226B/RTL8221B user port (lan1). */
+			zx201_lan: port@3 {
+				reg = <3>;
+				label = "lan1";
+				phy-mode = "2500base-x";
+				phy-handle = <&rtl8221b>;
+			};
+		};
+	};
+};
+
+&mdio0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mdio0_pins>;
+	status = "okay";
+
+	/*
+	 * CANDIDATE: Realtek RTL8226B / RTL8221B 2.5GbE PHY at MDIO0 C45
+	 * address 1 (alternate ZX279051 BOM: compatible
+	 * "ethernet-phy-id0000.84b9"). No reset-gpios until measured.
+	 */
+	rtl8221b: ethernet-phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x1>;
+	};
+};
+
+&mdio1 {
+	status = "disabled";
+};
+
+&nppt {
+	label = "eth0";
+	zte,companion-port;
+	zte,companion-lan = <&zx201_lan>;
+	phy-mode = "10gbase-r";
+
+	fixed-link {
+		speed = <10000>;
+		full-duplex;
+	};
+};
+
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+/*
+ * Parallel Denali NAND, OEM partition layout. `read-only;` on the controller
+ * plus the inherited `bbt-use-ram;` makes the Denali driver reject every
+ * program/erase operation and register the flash and all sub-partitions
+ * without MTD_WRITEABLE.
+ */
+&nand {
+	read-only;
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;
+		/* Omit nand-ecc-strength so Denali auto-matches 4-bit/8-bit ECC. */
+		nand-ecc-step-size = <512>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "kernel0";
+				reg = <0x00200000 0x02000000>;
+				read-only;
+			};
+
+			partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+				read-only;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+				read-only;
+			};
+
+			partition@4800000 {
+				label = "parameter tags";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			partition@4c00000 {
+				label = "usercfg";
+				reg = <0x04c00000 0x00800000>;
+				read-only;
+			};
+
+			partition@5400000 {
+				label = "middleware";
+				reg = <0x05400000 0x00400000>;
+				read-only;
+			};
+
+			partition@5800000 {
+				label = "wlan";
+				reg = <0x05800000 0x00400000>;
+				read-only;
+			};
+
+			partition@5c00000 {
+				label = "phoneapp0";
+				reg = <0x05c00000 0x00200000>;
+				read-only;
+			};
+
+			partition@5e00000 {
+				label = "phoneapp1";
+				reg = <0x05e00000 0x00200000>;
+				read-only;
+			};
+
+			partition@6000000 {
+				label = "osgi0";
+				reg = <0x06000000 0x02d00000>;
+				read-only;
+			};
+
+			partition@8d00000 {
+				label = "osgi1";
+				reg = <0x08d00000 0x02d00000>;
+				read-only;
+			};
+
+			partition@ba00000 {
+				label = "plugin_data";
+				reg = <0x0ba00000 0x03b60000>;
+				read-only;
+			};
+
+			partition@f560000 {
+				label = "GN25L95_datas";
+				reg = <0x0f560000 0x000a0000>;
+				read-only;
+			};
+		};
+	};
+};
+
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};

@@ -10,7 +10,7 @@
   - 引导：原厂 `bootcmd=zxboot`；`bootargs` 携带 `0x200000 0x0 0x83 0x83`；`others+0x0` 为 `UpModeInfo=0x00000040,BootImageNum=0x00000000,...`，`others+0x400000` 为 `ZXICVID`（本机 `0x01080481`）
   - **2.5G 口**：1× `Motorcomm YT8821C`（C45 PHY ID `0x4f51ea10`，`bdinfo` `outerphy_desc_name="phy_YT8821"`、`user_outerphy_desc=<5 5>`，实机经 MDIO1 地址 5 读回 `0x4f51/0xea10`）：挂在 `MDIO1`（`0x14f02000`，引脚 `p2-0`/`p2-1`）地址 `5`，复位脚 `gpio1.6`（`p1-7`，低有效），经 `ZX279201` 伴随桥（`SSP0 CS0` + XMAC0 10GBASE-R + XMAC3 2500BASE-X）接到 `lan1`
   - 3× 1G 内置 GE PHY（`MDIO0` `0xb..0xd` → `lan2..lan4`）
-  - 双 USB xHCI（`&usb2` / `&usb3`）；`MT7916` DBDC Wi-Fi 6（`PCIe0/1` + `32 MiB` WOE `@ 0x93000000`，`kmod-mt7915e` + `zte-wlan-caldata`）
+  - **USB 3.0 接口**：1 个 USB 3.0（SuperSpeed）口，由 ZX279133 双 xHCI 控制器承载（`&usb2` @ `0x15008000` / `&usb3` @ `0x15010000`，原厂 DTB 两节点均 `okay`，板级 DTS 已显式全部启用，`usb=gpio2.6` 状态灯走 `usbport` 触发器绑定 `usb2_port1`/`usb3_port1`）；`MT7916` DBDC Wi-Fi 6（`PCIe0/1` + `32 MiB` WOE `@ 0x93000000`，`kmod-mt7915e` + `zte-wlan-caldata`）
   - 上行 `XG-PON` BOSA 位于 `I2C0` 默认引脚（`gpio0.7/0.8`）
   - **FTTR 下行 mini-OLT**：`ZX279201` 伴随桥 + `UX3326` BoB（I2C `p0-8`/`p0-9`，`i2c-gpio` 实现；`UX3326` 复位为 `ZX279201` GPIO6 低有效；`&nppt` 声明 `zte,companion-miniolt` / `zte,companion-fttr`，板级包含 `zte-fttrd` / `zte-meshd`）
   - 内核已启用 `CONFIG_MOTORCOMM_PHY=y`（驱动 YT8821C）

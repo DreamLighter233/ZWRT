@@ -15,7 +15,7 @@
 #    1x 2.5G Motorcomm YT8821C (C45 @ MDIO1 address 5, reset gpio1.6 active
 #    low) behind the ZX279201 companion switch (SSP0 spi-cpha, XMAC0
 #    10GBASE-R conduit + XMAC3 2500BASE-X) + 3x 1G internal GE PHYs
-#    (MDIO0 0xb..0xd) + dual USB + MT7916 Wi-Fi 6 (dual PCIe HIF,
+#    (MDIO0 0xb..0xd) + 1x USB 3.0 (dual xHCI) + MT7916 Wi-Fi 6 (dual PCIe HIF,
 #    kmod-mt7915e + zte-wlan-caldata) + XG-PON BOSA on I2C0.
 #  - FTTR downstream mini-OLT: ZX279201 companion + UX3326 BoB on p0-8/p0-9
 #    (i2c-gpio), UX3326 reset via ZX279201 GPIO6; zte-fttrd/zte-meshd expose

@@ -50,7 +50,12 @@
  *              active-low; fttr0 is exposed by zte,companion-miniolt +
  *              zte,companion-fttr on &nppt.
  *  - Wi-Fi:    MediaTek MT7916 Wi-Fi 6 DBDC on PCIe0/1 with a 32 MiB WOE
- *              window @ 0x93000000; dual xHCI USB.
+ *              window @ 0x93000000.
+ *  - USB:      1x USB 3.0 (SuperSpeed) port. The OEM DTB brings up both
+ *              ZX279133 xHCI controllers (usb3@15008000 and
+ *              usb3@15010000, both status="okay"); enable both explicitly
+ *              so the socket gets its USB 3.0 SuperSpeed root hubs and the
+ *              usbport LED trigger keeps both port@1 sources.
  *  - LEDs:     12 individual active-low GPIO LEDs (NOT the G7615AV5 16-bit
  *              shift register) plus the 2.5G socket lamp on the YT8821C:
  *              power=gpio1.4, pon=gpio3.15, los=gpio2.2, net=gpio1.12,
@@ -288,7 +293,19 @@
 	};
 };
 
+/*
+ * Single front-panel USB 3.0 (SuperSpeed) socket. Both ZX279133 xHCI
+ * controllers are populated in the OEM DTB (usb3@15008000 / usb3@15010000
+ * are both "okay"): controller 0 (&usb2, 0x15008000) and controller 1
+ * (&usb3, 0x15010000, also enabled by zx279133-xgpon-onu.dtsi) are listed
+ * here explicitly so the board keeps both SuperSpeed root hubs and the
+ * usbport-trigger port sources (&usb2_port1 / &usb3_port1).
+ */
 &usb2 {
+	status = "okay";
+};
+
+&usb3 {
 	status = "okay";
 };
 

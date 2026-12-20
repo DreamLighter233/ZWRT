@@ -66,6 +66,15 @@ jobs:
           EOF
           make defconfig
 
+          echo "=== DEBUG dae/bpf config ==="
+          grep -nE "PACKAGE_dae|v2ray-geo|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|golang|luci-base" .config | sort || true
+          echo "---- metadata PACKAGE_dae"
+          awk '/^config PACKAGE_dae$/{f=1} f{print} f&&/^$/{exit}' tmp/.config-package.in || true
+          echo "---- metadata PACKAGE_dae-geoip"
+          awk '/^config PACKAGE_dae-geoip$/{f=1} f{print} f&&/^$/{exit}' tmp/.config-package.in || true
+          echo "---- feeds dae/v2ray"
+          ls -ld package/feeds/packages/dae package/feeds/packages/v2ray* 2>&1 | head || true
+
           echo "=== verify defconfig expansion ==="
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_cmcc_fxm6000=y$' .config
           grep -q '^CONFIG_PACKAGE_kmod-mt7915e=y$' .config

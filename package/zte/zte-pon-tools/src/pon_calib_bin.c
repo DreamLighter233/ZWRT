@@ -282,6 +282,23 @@ static bool is_gn28l95_blob(const char *blob_path, const uint8_t blob[1024])
 	return str_contains_ci(base, "gn28l95");
 }
 
+/*
+ * Report the part number the blob actually carries (A0h bytes 0x28..0x37)
+ * instead of assuming the GN28L95 family name: GN25L95 (GPON-only G1615)
+ * shares the same programming sequence but is a different module.
+ */
+static void bin_blob_chip_name(const uint8_t blob[1024], char out[17])
+{
+	size_t n = 16;
+
+	memcpy(out, &blob[0x28], 16);
+	out[16] = '\0';
+	while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\0'))
+		out[--n] = '\0';
+	if (!str_contains_ci(out, "L95"))
+		snprintf(out, 17, "GN28L95");
+}
+
 static unsigned int gn25l95_count_a2_writes(void)
 {
 	unsigned int n = 128U + 128U + 128U;
@@ -487,6 +504,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 	uint8_t blob[1029];
 	uint32_t expected_crc = 0, actual_crc;
 	bool gn28l97_blob;
+	char blob_chip[17];
 	FILE *fp;
 	size_t nread;
 
@@ -514,6 +532,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 
 	actual_crc = ieee_crc32_le(blob, 1024U);
 	gn28l97_blob = memcmp(blob + 0x28, "GN28L97", 7U) == 0;
+	bin_blob_chip_name(blob, blob_chip);
 	if (nread == 1028U) {
 		expected_crc = (uint32_t)blob[1024] |
 			       ((uint32_t)blob[1025] << 8) |
@@ -682,14 +701,14 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 					}
 				}
 				close(fd);
-				fill_bin_calib_res(res_out, "GN25L95", true,
+				fill_bin_calib_res(res_out, blob_chip, true,
 						   is_eeprom ? 0U : gn25l95_count_a2_writes(),
 						   apd_head, a2_60);
 				printf("calib_status=already_calibrated\ncalib_bus=%d\n"
-				       "calib_chip=GN25L95\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
+				       "calib_chip=%s\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
 				       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 				       "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
-				       bus, actual_crc,
+				       bus, blob_chip, actual_crc,
 				       is_eeprom ? 0U : gn25l95_count_a2_writes(),
 				       apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 				       a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
@@ -876,13 +895,13 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 			return 1;
 		}
 
-		fill_bin_calib_res(res_out, "GN25L95", false, wrote,
+		fill_bin_calib_res(res_out, blob_chip, false, wrote,
 				   apd_head, a2_60);
-		printf("calib_status=applied\ncalib_bus=%d\ncalib_chip=GN25L95\n"
+		printf("calib_status=applied\ncalib_bus=%d\ncalib_chip=%s\n"
 		       "calib_a0_eeprom=%u\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
 		       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 		       "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
-		       bus, a0_present ? 1U : 0U, actual_crc, wrote,
+		       bus, blob_chip, a0_present ? 1U : 0U, actual_crc, wrote,
 		       apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 		       a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
 		       a2_60[5], a2_60[6], a2_60[7], a2_60[8], a2_60[9]);
@@ -895,13 +914,13 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 				  blob[0x3c2] & blob[0x3c3]) == 0xffU) ?
 				&blob[0x280] : &blob[0x3c0];
 
-			fill_bin_calib_res(res_out, "GN25L95", false,
+			fill_bin_calib_res(res_out, blob_chip, false,
 					   gn25l95_count_a2_writes(),
 					   lut_head, NULL);
-			printf("calib_status=verified-host\ncalib_bus=%d\ncalib_chip=GN25L95\n"
+			printf("calib_status=verified-host\ncalib_bus=%d\ncalib_chip=%s\n"
 			       "calib_crc32=0x%08x\ncalib_bytes=%u\n"
 			       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n",
-			       bus, actual_crc, gn25l95_count_a2_writes(),
+			       bus, blob_chip, actual_crc, gn25l95_count_a2_writes(),
 			       lut_head[0], lut_head[1], lut_head[2], lut_head[3]);
 		}
 		return 0;
@@ -1027,14 +1046,14 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 								  3000U);
 				(void)i2c_reg_read(fd, 0x51U, 0x60U, a2_60, sizeof(a2_60));
 				close(fd);
-				fill_bin_calib_res(res_out, "GN28L95", true,
+				fill_bin_calib_res(res_out, blob_chip, true,
 						   is_eeprom ? 0U : gn28l95_count_a2_writes(),
 						   apd_head, a2_60);
 				printf("calib_status=already_calibrated\ncalib_bus=%d\n"
-				       "calib_chip=GN28L95\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
+				       "calib_chip=%s\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
 				       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 				       "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
-				       bus, actual_crc,
+				       bus, blob_chip, actual_crc,
 				       is_eeprom ? 0U : gn28l95_count_a2_writes(),
 				       apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 				       a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
@@ -1277,26 +1296,26 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 			return 1;
 		}
 
-		fill_bin_calib_res(res_out, "GN28L95", false, wrote,
+		fill_bin_calib_res(res_out, blob_chip, false, wrote,
 				   apd_head, a2_60);
-		printf("calib_status=applied\ncalib_bus=%d\ncalib_chip=GN28L95\n"
+		printf("calib_status=applied\ncalib_bus=%d\ncalib_chip=%s\n"
 		       "calib_a0_eeprom=%u\ncalib_crc32=0x%08x\ncalib_bytes=%u\n"
 		       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 		       "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
-		       bus, a0_present ? 1U : 0U, actual_crc, wrote,
+		       bus, blob_chip, a0_present ? 1U : 0U, actual_crc, wrote,
 		       apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 		       a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
 		       a2_60[5], a2_60[6], a2_60[7], a2_60[8], a2_60[9]);
 		return 0;
 #else
 		(void)force;
-		fill_bin_calib_res(res_out, "GN28L95", false,
+		fill_bin_calib_res(res_out, blob_chip, false,
 				   gn28l95_count_a2_writes(),
 				   &blob[0x3c0], NULL);
-		printf("calib_status=verified-host\ncalib_bus=%d\ncalib_chip=GN28L95\n"
+		printf("calib_status=verified-host\ncalib_bus=%d\ncalib_chip=%s\n"
 		       "calib_crc32=0x%08x\ncalib_bytes=%u\n"
 		       "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n",
-		       bus, actual_crc, gn28l95_count_a2_writes(),
+		       bus, blob_chip, actual_crc, gn28l95_count_a2_writes(),
 		       blob[0x3c0], blob[0x3c1], blob[0x3c2], blob[0x3c3]);
 		return 0;
 #endif

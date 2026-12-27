@@ -1,0 +1,79 @@
+name: Build CMCC H6-FS1ProF
+
+on:
+  push:
+    branches:
+      - cmcc-h6-fs1prof
+    paths:
+      - 'target/linux/zte/**'
+      - 'package/zte/**'
+      - 'package/fxfall/**'
+      - '.github/workflows/build-h6-fs1prof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-h6-fs1prof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile Firmware (initramfs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates device-tree-compiler file gawk \
+            gcc gettext git libncurses-dev libssl-dev make patch perl \
+            python3 rsync unzip wget xz-utils zstd subversion \
+            bison flex libc6-dev-i386 lib32gcc-12-dev lib32stdc++-12-dev \
+            qemu-user-static
+
+      - name: Prepare build config
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_cmcc_h6-fs1prof=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
+          CONFIG_BIN_HOST_IMAGES=y
+          EOF
+          make defconfig
+
+      - name: Download feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Build firmware
+        run: |
+          make -j$(nproc) V=s
+
+      - name: Collect artifacts
+        id: collect
+        run: |
+          BIN_DIR="bin/targets/zte/zx279133"
+          if [ ! -d "$BIN_DIR" ]; then
+            echo "::error::No output directory $BIN_DIR found"
+            exit 1
+          fi
+          echo "bin_dir=$BIN_DIR" >> "$GITHUB_OUTPUT"
+          ls -lh "$BIN_DIR"/
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: h6-fs1prof-initramfs
+          path: ${{ steps.collect.outputs.bin_dir }}/*
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,58 @@
+name: Build G1615 Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Device profile to build'
+        required: false
+        default: 'zte_g1615-cmcc'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g1615-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ github.event.inputs.profile || 'zte_g1615-cmcc' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential clang flex bison git libssl-dev \
+            libelf-dev libncurses-dev libxml-parser-perl mercurial \
+            rsync unzip wget ecj gawk java-properties-sdk subversion \
+            curl device-tree-compiler python3 python3-pip
+
+      - name: Configure target
+        run: make defconfig
+
+      - name: Download sources and toolchain
+        run: make download -j2 V=s
+
+      - name: Build image
+        run: |
+          make image \
+            PROFILE=${{ github.event.inputs.profile || 'zte_g1615-cmcc' }} \
+            -j2 V=s
+
+      - name: Show artifacts
+        run: ls -lh bin/targets/zte/zx279133/
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: g1615-firmware
+          path: bin/targets/zte/zx279133/
+          retention-days: 14

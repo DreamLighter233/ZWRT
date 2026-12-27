@@ -26,8 +26,7 @@
  *  - Wi-Fi:    MT7916 on PCIe0; WOE offload.
  *  - USB:      none (both &usb2 and &usb3 disabled, same as G1615).
  *  - Buttons:  Reset gpio0.0, WPS gpio1.14, both active-low.
- *  - LEDs:     power gpio0.2 (green), WAN dual-color: green gpio0.6 -> PON,
- *              red gpio0.5 -> LOS, all active-low (G1615 layout).
+ *  - LEDs:     power gpio3.0 (red, active-high, verified on hardware)
  *
  * UNVERIFIED (inherited from G1615, adjust on hardware if probing differs):
  *  - Ethernet PHY / LED / button GPIOs, BOSA pad-cfg and txp polarity.
@@ -65,32 +64,18 @@
 	};
 
 	/*
-	 * Front-panel active-low LEDs (G1615 layout, verify on hardware):
-	 *  - power gpio0.2
-	 *  - WAN dual-color: green gpio0.6 -> PON, red gpio0.5 -> LOS
+	 * Front-panel LED: single red LED on gpio3.0 (active-high, verified
+	 * on hardware 2026-12-27).  PON/LOS dual-color LEDs from G1615
+	 * layout do not exist on this board.
 	 */
 	leds {
 		compatible = "gpio-leds";
 
 		led_power: led-power {
 			function = LED_FUNCTION_POWER;
-			color = <LED_COLOR_ID_GREEN>;
-			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
-			default-state = "on";
-		};
-
-		led-pon {
-			function = "pon";
-			color = <LED_COLOR_ID_GREEN>;
-			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
-			default-state = "off";
-		};
-
-		led-los {
-			function = "los";
 			color = <LED_COLOR_ID_RED>;
-			gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
-			default-state = "off";
+			gpios = <&gpio3 0 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
 		};
 	};
 

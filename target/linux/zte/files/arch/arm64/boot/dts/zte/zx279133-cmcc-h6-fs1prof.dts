@@ -26,7 +26,7 @@
  *  - Wi-Fi:    MT7916 on PCIe0; WOE offload.
  *  - USB:      none (both &usb2 and &usb3 disabled, same as G1615).
  *  - Buttons:  Reset gpio0.0, WPS gpio1.14, both active-low.
- *  - LEDs:     red gpio2.12 (active-high, verified on hardware 2026-12-27);
+ *  - LEDs:     red gpio2.12 (active-low, verified on hardware 2026-12-27);
  *              white LED may be PWM-controlled (gpio0.13, pwmchip0 ch0).
  *              G1615 LED layout (gpio0.2/0.5/0.6) does not apply.
  *
@@ -67,7 +67,7 @@
 
 	/*
 	 * Front-panel LEDs (verified on hardware 2026-12-27):
-	 *  - red:   gpio2.12, active-high (write 0 = off, write 1 = on)
+	 *  - red:   gpio2.12, active-low (write 0 = on, write 1 = off)
 	 *  - white: possibly PWM on gpio0.13 / pwmchip0 ch0 (TBD)
 	 */
 	leds {
@@ -76,7 +76,7 @@
 		led_power: led-power {
 			function = LED_FUNCTION_POWER;
 			color = <LED_COLOR_ID_RED>;
-			gpios = <&gpio2 12 GPIO_ACTIVE_HIGH>;
+			gpios = <&gpio2 12 GPIO_ACTIVE_LOW>;
 			default-state = "on";
 		};
 	};

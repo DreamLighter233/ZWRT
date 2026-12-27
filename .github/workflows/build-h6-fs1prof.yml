@@ -36,8 +36,7 @@ jobs:
             build-essential ca-certificates device-tree-compiler file gawk \
             gcc gettext git libncurses-dev libssl-dev make patch perl \
             python3 rsync unzip wget xz-utils zstd subversion \
-            bison flex libc6-dev-i386 lib32gcc-12-dev lib32stdc++-12-dev \
-            qemu-user-static
+            bison flex qemu-user-binfmt
 
       - name: Prepare build config
         run: |

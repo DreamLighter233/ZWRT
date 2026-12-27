@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for CMCC H6-FS1ProF (ZX279133, 256 MiB parallel Denali NAND)
+ *
+ * Board facts read live from the vendor U-Boot console (U-Boot 2021.01,
+ * V6S1.AA1.02) on 2026-12-27:
+ *  - SoC:      ZTE ZXIC ZX279133 (dual Cortex-A53), ttyAMA0 @ 115200.
+ *              SOFT VID / board_info_id = 0x01080211.
+ *  - RAM:      512 MiB DDR3 @ 0x80000000:
+ *                * 0x93000000..0x95000000  woe_ddr_reserved 32 MiB (Wi-Fi WOE)
+ *                * 0x9ff70000..0xa0000000  secmon_reserved 576 KiB (EL3 patch)
+ *  - Flash:    256 MiB PARALLEL Denali NAND on &nand (denali-nand-dt
+ *              nand@01000000), Toshiba TC58BVG1S3HTA00, 128 KiB eraseblock /
+ *              2 KiB page / 64 B OOB, 4-bit ECC / 512 B step. Same vendor
+ *              family as CMCC FXM6000. OEM mtdparts layout preserved (see
+ *              &nand below); the persistent zxboot-ubi scheme reclaims
+ *              kernel0 as ubiconcat0 and versionbackup+plugin_data as
+ *              ubiconcat1 into a shared dynamic UBI.
+ *  - Ethernet: board config inherited from the near-identical G1615 CMCC
+ *              (initramfs verified on this hardware): 1x 2.5G RTL8221B
+ *              (C45 @ MDIO0 PHY1, PHY ID 001c:c849, PHY_RST gpio1.0
+ *              active-low) -> XMAC0/uni4 (eth0); 1x 1G internal GE PHY11
+ *              -> SMAC1/uni1 (eth1). Only two RJ45 ports fitted.
+ *  - Optical:  GN25L95 GPON BOSA on bit-bang pon_i2c (p0-8/p0-9), TX
+ *              power-down gpio2.2 (active-low).
+ *  - Wi-Fi:    MT7916 on PCIe0; WOE offload.
+ *  - USB:      none (both &usb2 and &usb3 disabled, same as G1615).
+ *  - Buttons:  Reset gpio0.0, WPS gpio1.14, both active-low.
+ *  - LEDs:     power gpio0.2 (green), WAN dual-color: green gpio0.6 -> PON,
+ *              red gpio0.5 -> LOS, all active-low (G1615 layout).
+ *
+ * UNVERIFIED (inherited from G1615, adjust on hardware if probing differs):
+ *  - Ethernet PHY / LED / button GPIOs, BOSA pad-cfg and txp polarity.
+ */
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "zx279133-xgpon-onu.dtsi"
+
+/ {
+	model = "CMCC H6-FS1ProF";
+	compatible = "cmcc,h6-fs1prof", "zte,zx279133";
+
+	aliases {
+		led-boot = &led_power;
+		led-failsafe = &led_power;
+		led-running = &led_power;
+		led-upgrade = &led_power;
+	};
+
+	reserved-memory {
+		/* 32 MiB Wi-Fi WOE offload window (MT7916) */
+		woe_ddr_reserved: buffer@93000000 {
+			reg = <0x0 0x93000000 0x0 0x02000000>;
+			no-map;
+		};
+		/* EL3 Secure Monitor / PSCI resident region (OEM patch=9ff70000) */
+		secmon_reserved: buffer@9ff70000 {
+			reg = <0x0 0x9ff70000 0x0 0x00090000>;
+			no-map;
+		};
+	};
+
+	/*
+	 * Front-panel active-low LEDs (G1615 layout, verify on hardware):
+	 *  - power gpio0.2
+	 *  - WAN dual-color: green gpio0.6 -> PON, red gpio0.5 -> LOS
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_power: led-power {
+			function = LED_FUNCTION_POWER;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led-pon {
+			function = "pon";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-los {
+			function = "los";
+			color = <LED_COLOR_ID_RED>;
+			gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button-reset {
+			label = "reset";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		button-wps {
+			label = "wps";
+			gpios = <&gpio1 14 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+	};
+
+	soc {
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_id = <0x01080211>;
+			board_info_name = "H6-FS1ProF", "V1.0";
+			outerphy_desc_name = "", "phy_RTL8226", "";
+		};
+	};
+};
+
+&mdio0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mdio0_pins>;
+
+	/* RTL8221B 2.5G PHY reset on gpio1.0 (bank1 bit0), active-low. */
+	reset-gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <50000>;
+	reset-post-delay-us = <300000>;
+
+	phy_25g: ethernet-phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x1>;
+	};
+};
+
+/* No external PHY on MDIO1. */
+&mdio1 {
+	status = "disabled";
+};
+
+/* XMAC0 -> 2.5G RJ45 (eth0). */
+&nppt {
+	label = "lan1";
+	phy-handle = <&phy_25g>;
+};
+
+/* Only one 1G RJ45 port fitted (eth1, SMAC1/uni1, MDIO0 PHY11). */
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		status = "disabled";
+	};
+
+	port@3 {
+		status = "disabled";
+	};
+};
+
+/* H6-FS1ProF has no USB hardware (same as G1615). */
+&usb2 {
+	status = "disabled";
+};
+&usb3 {
+	status = "disabled";
+};
+
+/*
+ * OEM S45BSP pad values inherited from G1615 (verify on hardware):
+ *  - 0x10e20058 = 0x228628a2: optical I2C pads p0-8/p0-9
+ *  - 0x10e2006c = 0x228a28a0: PON TX burst-enable (p2-2)
+ */
+&pinctrl {
+	zte,pad-cfg = <0x58 0x228628a2>,
+		      <0x6c 0x228a28a0>;
+};
+
+/* Release p0-8/p0-9 from the inherited &pwm_pins so pon_i2c can mux them. */
+&pwm_pins {
+	pins = "p0-13";
+};
+
+/* GN25L95 optical management bus on SoC I2C pads p0-8 (SCL) / p0-9 (SDA). */
+&pon_i2c {
+	scl-gpios = <&gpio0 9 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	sda-gpios = <&gpio0 10 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+};
+
+/*
+ * GN25L95 laser TX power-down on gpio2.2 (p2-2), active-low.
+ * Single-BOSA pure GPON board; BEN polarity 0x980ec BIT(0) = 1.
+ */
+&pon_port {
+	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+	zte,gpon-ben-polarity-high;
+};
+
+/* MT7916 on PCIe0 only. */
+&msi0 { status = "okay"; };
+&pcie0 { status = "okay"; };
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};
+
+/*
+ * Parallel Denali NAND: persistent zxboot-ubi layout (same scheme as CMCC
+ * FXM6000). boot / others / parameter tags / usercfg / middleware / wlan /
+ * GN25L95_datas stay read-only so factory MAC/SN, optical/Wi-Fi calibration
+ * and OEM metadata are never touched. kernel0 is reclaimed as ubiconcat0
+ * (stock zxboot skips UBI and boots kernel1), and versionbackup + plugin_data
+ * merge into ubiconcat1; the mtd-concat "ubi" master exposes a shared dynamic
+ * rootfs + rootfs_data. The inherited bbt-use-ram keeps the on-flash BBT out
+ * of NAND.
+ *
+ * OEM mtdparts (verbatim from U-Boot printenv):
+ *   2048k@0x0(boot) 40960k@0x200000(kernel0) 40960k@0x2a00000(kernel1)
+ *   6144k@0x5200000(others) 4096k@0x5800000(parameter tags)
+ *   8192k@0x5c00000(usercfg) 4096k@0x6400000(middleware)
+ *   4096k@0x6800000(wlan) 65536k@0x6c00000(versionbackup)
+ *   85376k@0xac00000(plugin_data) 640k@0xff60000(GN25L95_datas)
+ */
+&nand {
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;
+		/* Omit nand-ecc-strength so Denali auto-matches 4-bit/8-bit ECC. */
+		nand-ecc-step-size = <512>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			/* Reclaimed OEM kernel0 (40 MiB @ 0x200000). */
+			ubiconcat0: partition@200000 {
+				label = "ubiconcat0";
+				reg = <0x02000000 0x02800000>;
+			};
+
+			/* Pure-FIT kernel1 slot (40 MiB @ 0x2a00000). */
+			partition@2a00000 {
+				label = "kernel1";
+				reg = <0x02a00000 0x02800000>;
+			};
+
+			/* UpModeInfo / BootImageNum and ZXICVID (0x01080211). */
+			partition@5200000 {
+				label = "others";
+				reg = <0x05200000 0x00600000>;
+				read-only;
+			};
+
+			partition@5800000 {
+				label = "parameter tags";
+				reg = <0x05800000 0x00400000>;
+				read-only;
+			};
+
+			partition@5c00000 {
+				label = "usercfg";
+				reg = <0x05c00000 0x00800000>;
+				read-only;
+			};
+
+			partition@6400000 {
+				label = "middleware";
+				reg = <0x06400000 0x00400000>;
+				read-only;
+			};
+
+			partition@6800000 {
+				label = "wlan";
+				reg = <0x06800000 0x00400000>;
+				read-only;
+			};
+
+			/*
+			 * Merged OEM versionbackup (64 MiB @ 0x6c00000) +
+			 * plugin_data (85376 KiB @ 0xac00000) = 0x09360000
+			 * contiguous span ending at 0xff60000.
+			 */
+			ubiconcat1: partition@6c00000 {
+				label = "ubiconcat1";
+				reg = <0x06c00000 0x09360000>;
+			};
+
+			/* JFFS2 BOSA optical calibration batch data. */
+			partition@ff60000 {
+				label = "GN25L95_datas";
+				reg = <0x0ff60000 0x000a0000>;
+				read-only;
+			};
+		};
+	};
+};
+
+/*
+ * Virtual shared dynamic UBI spanning the reclaimed kernel0 slot and the
+ * merged versionbackup/plugin region (same zxboot-ubi scheme as FXM6000).
+ */
+ubi-concat {
+	compatible = "mtd-concat";
+	devices = <&ubiconcat0 &ubiconcat1>;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			compatible = "linux,ubi";
+			label = "ubi";
+			reg = <0x00000000 0x0bb60000>;
+		};
+	};
+};

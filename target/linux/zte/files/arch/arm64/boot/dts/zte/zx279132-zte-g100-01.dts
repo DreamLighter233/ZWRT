@@ -403,7 +403,7 @@
 				read-only;
 			};
 
-			partition@1700000 {
+			ubiconcat0: partition@1700000 {
 				label = "ubiconcat0";
 				reg = <0x01700000 0x04000000>;
 			};
@@ -414,7 +414,7 @@
 				read-only;
 			};
 
-			partition@9700000 {
+			ubiconcat1: partition@9700000 {
 				label = "ubiconcat1";
 				reg = <0x09700000 0x16500000>;
 			};
@@ -426,21 +426,28 @@
 			};
 		};
 	};
+};
 
-	ubi-concat {
-		compatible = "mtd-concat";
-		devices = <&ubiconcat0 &ubiconcat1>;
+/*
+ * Concatenate the two SPI-NAND spans (skipping the OEM kernel2 rollback
+ * slot) into a single 421 MiB (0x0a500000) shared dynamic UBI
+ * ("ubi0:rootfs" + "ubi0:rootfs_data"):
+ *  - ubiconcat0:  64 MiB @ 0x01700000 (kernel FIT at start)
+ *  - ubiconcat1: 357 MiB @ 0x09700000
+ */
+ubi-concat {
+	compatible = "mtd-concat";
+	devices = <&ubiconcat0 &ubiconcat1>;
 
-		partitions {
-			compatible = "fixed-partitions";
-			#address-cells = <1>;
-			#size-cells = <1>;
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
 
-			partition@0 {
-				compatible = "linux,ubi";
-				label = "ubi";
-				reg = <0x00000000 0x0a500000>;
-			};
+		partition@0 {
+			compatible = "linux,ubi";
+			label = "ubi";
+			reg = <0x00000000 0x0a500000>;
 		};
 	};
 };

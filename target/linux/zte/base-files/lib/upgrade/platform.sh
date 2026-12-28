@@ -1129,7 +1129,7 @@ zte_g100_layout_kind() {
 	case "$(printf '%x:%x:%x:%x' "$ksize" "$kofs" "$usize" "$uofs")" in
 	1000000:1c00000:1d000000:2c00000) echo 512 ;;
 	1000000:1700000:d500000:2700000) echo 256 ;;
-	4000000:1700000:3b00000:20000000) echo 01 ;;
+	4000000:1700000:36000000:9700000) echo 01 ;;
 	*) return 1 ;;
 	esac
 }
@@ -1185,9 +1185,9 @@ zte_g100_check_layout() {
 	k="$(find_mtd_index kernel)"
 	u="$(find_mtd_index ubi)"
 	kind="$(zte_g100_layout_kind "$k" "$u")" || {
-		# G100-01 uses kernel1/rootfs1 instead of kernel/ubi
+		# G100-01: kernel1 + ubi (no "kernel" partition)
 		k="$(find_mtd_index kernel1)"
-		u="$(find_mtd_index rootfs1)"
+		u="$(find_mtd_index ubi)"
 		kind="$(zte_g100_layout_kind "$k" "$u")" || return 1
 	}
 
@@ -1207,7 +1207,7 @@ zte_g100_check_layout() {
 	01)
 		zte_g100_check_part kernel1 0x4000000 0x1700000 || return 1
 		ZTE_G100_KMTD="$ZTE_G100_IDX"
-		zte_g100_check_part rootfs1 0x3b00000 0x20000000 || return 1
+		zte_g100_check_part ubi 0x36000000 0x9700000 || return 1
 		ZTE_G100_UMTD="$ZTE_G100_IDX"
 		;;
 	esac
@@ -1576,8 +1576,8 @@ platform_check_image() {
 			ubi="$(find_mtd_index ubi)"
 			rfs="$(find_mtd_index rootfs)"
 			rdata="$(find_mtd_index rootfs_data)"
-			# G100-01: kernel1 + rootfs1 (no "ubi" partition)
-			if [ -n "$k1" ] && [ -n "$(find_mtd_index rootfs1)" ] && [ -z "$ubi" ]; then
+			# G100-01: kernel1 + ubi (no "kernel" partition)
+			if [ -n "$k1" ] && [ -n "$ubi" ]; then
 				if ! zte_mtd_is_writeable "$k1"; then
 					v "flash upgrade disabled: kernel1 (mtd${k1}) is read-only"
 					return 1
@@ -1682,8 +1682,8 @@ platform_do_upgrade() {
 			ubi="$(find_mtd_index ubi)"
 			rfs="$(find_mtd_index rootfs)"
 			rdata="$(find_mtd_index rootfs_data)"
-			# G100-01: kernel1 + rootfs1 (no "ubi" partition)
-			if [ -n "$k1" ] && [ -n "$(find_mtd_index rootfs1)" ] && [ -z "$ubi" ]; then
+			# G100-01: kernel1 + ubi (no "kernel" partition)
+			if [ -n "$k1" ] && [ -n "$ubi" ]; then
 				if ! zte_mtd_is_writeable "$k1"; then
 					v "flash upgrade disabled: kernel1 (mtd${k1}) is read-only"
 					return 1

@@ -19,8 +19,8 @@
  *                * 0x01700000..0x05700000  64 MiB kernel1 (raw 64-bit FIT,
  *                  booted by OEM/zwrt U-Boot)
  *                * 0x05700000..0x09700000  64 MiB kernel2 (OEM rollback slot, RO)
- *                * 0x09700000..0x3f700000  864 MiB UBI (rootfs + overlay)
- *                * 0x3f700000..0x40000000   4 MiB RO bbt_reserved
+ *                * 0x09700000..0x1fc00000  357 MiB UBI (rootfs + overlay)
+ *                * 0x1fc00000..0x20000000   4 MiB RO bbt_reserved
  *  - Ethernet: 5 physical RJ45 ports mapped 1:1 to OEM vid=75 netport swports:
  *                * lan1..lan4: 4x 1GbE internal GE PHYs 0xa..0xd on &mdio0
  *                  (LAN1 = SMAC2/port@2, LAN2 = SMAC3/port@3,
@@ -416,12 +416,12 @@
 			partition@9700000 {
 				compatible = "linux,ubi";
 				label = "ubi";
-				reg = <0x09700000 0x36000000>;
+				reg = <0x09700000 0x16500000>;
 			};
 
-			partition@3f700000 {
+			partition@1fc00000 {
 				label = "bbt_reserved";
-				reg = <0x3f700000 0x00400000>;
+				reg = <0x1fc00000 0x00400000>;
 				read-only;
 			};
 		};

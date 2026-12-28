@@ -1129,7 +1129,7 @@ zte_g100_layout_kind() {
 	case "$(printf '%x:%x:%x:%x' "$ksize" "$kofs" "$usize" "$uofs")" in
 	1000000:1c00000:1d000000:2c00000) echo 512 ;;
 	1000000:1700000:d500000:2700000) echo 256 ;;
-	4000000:1700000:36000000:9700000) echo 01 ;;
+	4000000:1700000:16500000:9700000) echo 01 ;;
 	*) return 1 ;;
 	esac
 }
@@ -1207,7 +1207,7 @@ zte_g100_check_layout() {
 	01)
 		zte_g100_check_part kernel1 0x4000000 0x1700000 || return 1
 		ZTE_G100_KMTD="$ZTE_G100_IDX"
-		zte_g100_check_part ubi 0x36000000 0x9700000 || return 1
+		zte_g100_check_part ubi 0x16500000 0x9700000 || return 1
 		ZTE_G100_UMTD="$ZTE_G100_IDX"
 		;;
 	esac

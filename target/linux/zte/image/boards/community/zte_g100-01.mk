@@ -6,7 +6,7 @@
 #    u-boot (3M) | others (2M) | parameter tags (2M) | wlan (2M) |
 #    usercfg (8M) | preplugin (6M) kept read-only; 64 MiB kernel1 @ 0x01700000
 #    (conf@132SG, 64-bit FIT) + 64 MiB kernel2 (OEM rollback, RO) +
-#    864 MiB UBI @ 0x09700000 + 4 MiB RO BBT.
+#    357 MiB UBI @ 0x09700000 + 4 MiB RO BBT.
 #  - 4x 1GbE RJ45 (lan1..lan4 on internal GE PHYs 0xa..0xd, SMAC2/3/0/1 matching
 #    silkscreen LAN1..LAN4) + 10G/2.5G/1G SFP WAN (XMAC1/XPCS1/Uni-SerDes1 via
 #    HD3SS3212 mux SEL=HIGH; shared lane with RTL8221B MDIO0 C45 PHY 1).

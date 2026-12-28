@@ -12,15 +12,16 @@
  *                * 0xbcc70000..0xbcc80000  uboot_el3_stack   64 KiB (CPU0 SP_EL3 ~0xbcc73900)
  *                * 0xbef80000..0xc0000000  secmon_reserved 16.5 MiB (EL3 patch=bef80000;
  *                  replaces the 512 MiB template buffer@9ef80000)
- *  - Flash:    512 MiB SPI-NAND (256 KiB PEB, 4 KiB page) on &spifc @ 104 MHz:
+ *  - Flash:    SPI-NAND (256 KiB PEB, 4 KiB page) on &spifc @ 104 MHz:
  *                * 0x00000000..0x01700000  23 MiB factory-locked RO region:
- *                  u-boot (3M, env @ 0x280000) + others (2M) + parameter tags
- *                  (2M, JFFS2 /paramtag + /bob_ux3326.bin) + wlan (2M, JFFS2
- *                  /caldata 0x7916) + usercfg (8M) + dbus (6M)
- *                * 0x01700000..0x02700000  16 MiB kernel (raw 64-bit FIT,
- *                  booted by zwrt-uboot)
- *                * 0x02700000..0x1fc00000 469 MiB shared UBI (rootfs + overlay)
- *                * 0x1fc00000..0x20000000   4 MiB RO bbt_reserved (top 16 PEBs)
+ *                  u-boot (3M) + others (2M) + parameter tags (2M) + wlan (2M)
+ *                  + usercfg (8M) + preplugin (6M)
+ *                * 0x01700000..0x05700000  64 MiB kernel1 (raw 64-bit FIT,
+ *                  booted by OEM/zwrt U-Boot)
+ *                * 0x05700000..0x20000000  OEM dual-image area (kernel2 64M +
+ *                  framework 80M + framework1 80M + plugin_data 201M, RO)
+ *                * 0x20000000..0x23b00000  59 MiB rootfs1 (UBI rootfs + overlay)
+ *                * 0x23b00000..0x27b00000  64 MiB rootfs2 (OEM A/B slot, RO)
  *  - Ethernet: 5 physical RJ45 ports mapped 1:1 to OEM vid=75 netport swports:
  *                * lan1..lan4: 4x 1GbE internal GE PHYs 0xa..0xd on &mdio0
  *                  (LAN1 = SMAC2/port@2, LAN2 = SMAC3/port@3,
@@ -397,25 +398,49 @@
 			};
 
 			partition@1100000 {
-				label = "dbus";
+				label = "preplugin";
 				reg = <0x01100000 0x00600000>;
 				read-only;
 			};
 
 			partition@1700000 {
-				label = "kernel";
-				reg = <0x01700000 0x01000000>;
+				label = "kernel1";
+				reg = <0x01700000 0x04000000>;
 			};
 
-			partition@2700000 {
+			partition@5700000 {
+				label = "kernel2";
+				reg = <0x05700000 0x04000000>;
+				read-only;
+			};
+
+			partition@9700000 {
+				label = "framework";
+				reg = <0x09700000 0x05000000>;
+				read-only;
+			};
+
+			partition@e700000 {
+				label = "framework1";
+				reg = <0x0e700000 0x05000000>;
+				read-only;
+			};
+
+			partition@13700000 {
+				label = "plugin_data";
+				reg = <0x13700000 0x0c900000>;
+				read-only;
+			};
+
+			partition@20000000 {
 				compatible = "linux,ubi";
-				label = "ubi";
-				reg = <0x02700000 0x1d500000>;
+				label = "rootfs1";
+				reg = <0x20000000 0x03b00000>;
 			};
 
-			partition@1fc00000 {
-				label = "bbt_reserved";
-				reg = <0x1fc00000 0x00400000>;
+			partition@23b00000 {
+				label = "rootfs2";
+				reg = <0x23b00000 0x04000000>;
 				read-only;
 			};
 		};

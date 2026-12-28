@@ -4,9 +4,9 @@
 #  - 1 GiB DDR (EL3 patch=bef80000; Wi-Fi PCIe/WOE disabled in v1)
 #  - SPI-NAND (256 KiB PEB, 4 KiB page) on &spifc @ 104 MHz:
 #    u-boot (3M) | others (2M) | parameter tags (2M) | wlan (2M) |
-#    usercfg (8M) | preplugin (6M) kept read-only; 64 MiB kernel1 @ 0x01700000
-#    (conf@132SG, 64-bit FIT) + 64 MiB kernel2 (OEM rollback, RO) +
-#    357 MiB UBI @ 0x09700000 + 4 MiB RO BBT.
+#    usercfg (8M) | preplugin (6M) kept read-only; ubiconcat0 (64M @ 0x01700000)
+#    + ubiconcat1 (357M @ 0x09700000) mtd-concat'd into 421M UBI; kernel2
+#    (64M @ 0x05700000, OEM rollback) kept RO; 4M RO BBT.
 #  - 4x 1GbE RJ45 (lan1..lan4 on internal GE PHYs 0xa..0xd, SMAC2/3/0/1 matching
 #    silkscreen LAN1..LAN4) + 10G/2.5G/1G SFP WAN (XMAC1/XPCS1/Uni-SerDes1 via
 #    HD3SS3212 mux SEL=HIGH; shared lane with RTL8221B MDIO0 C45 PHY 1).

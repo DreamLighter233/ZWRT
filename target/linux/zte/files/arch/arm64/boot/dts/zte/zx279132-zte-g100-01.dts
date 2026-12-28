@@ -16,10 +16,11 @@
  *                * 0x00000000..0x01700000  23 MiB factory-locked RO region:
  *                  u-boot (3M) + others (2M) + parameter tags (2M) + wlan (2M)
  *                  + usercfg (8M) + preplugin (6M)
- *                * 0x01700000..0x05700000  64 MiB kernel1 (raw 64-bit FIT,
- *                  booted by OEM/zwrt U-Boot)
- *                * 0x05700000..0x09700000  64 MiB kernel2 (OEM rollback slot, RO)
- *                * 0x09700000..0x1fc00000  357 MiB UBI (rootfs + overlay)
+ *                * 0x01700000..0x05700000  64 MiB ubiconcat0 (kernel FIT at
+ *                  start, part of UBI concat)
+ *                * 0x05700000..0x09700000  64 MiB kernel2 (OEM rollback, RO)
+ *                * 0x09700000..0x1fc00000  357 MiB ubiconcat1 (UBI concat)
+ *                  -> mtd-concat: ubiconcat0+ubiconcat1 = 421 MiB UBI
  *                * 0x1fc00000..0x20000000   4 MiB RO bbt_reserved
  *  - Ethernet: 5 physical RJ45 ports mapped 1:1 to OEM vid=75 netport swports:
  *                * lan1..lan4: 4x 1GbE internal GE PHYs 0xa..0xd on &mdio0
@@ -403,7 +404,7 @@
 			};
 
 			partition@1700000 {
-				label = "kernel1";
+				label = "ubiconcat0";
 				reg = <0x01700000 0x04000000>;
 			};
 
@@ -414,8 +415,7 @@
 			};
 
 			partition@9700000 {
-				compatible = "linux,ubi";
-				label = "ubi";
+				label = "ubiconcat1";
 				reg = <0x09700000 0x16500000>;
 			};
 
@@ -423,6 +423,23 @@
 				label = "bbt_reserved";
 				reg = <0x1fc00000 0x00400000>;
 				read-only;
+			};
+		};
+	};
+
+	ubi-concat {
+		compatible = "mtd-concat";
+		devices = <&ubiconcat0 &ubiconcat1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0a500000>;
 			};
 		};
 	};

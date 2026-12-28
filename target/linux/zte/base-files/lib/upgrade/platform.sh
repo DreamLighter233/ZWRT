@@ -1129,7 +1129,7 @@ zte_g100_layout_kind() {
 	case "$(printf '%x:%x:%x:%x' "$ksize" "$kofs" "$usize" "$uofs")" in
 	1000000:1c00000:1d000000:2c00000) echo 512 ;;
 	1000000:1700000:d500000:2700000) echo 256 ;;
-	4000000:1700000:16500000:9700000) echo 01 ;;
+	4000000:1700000:a500000:0) echo 01 ;;
 	*) return 1 ;;
 	esac
 }
@@ -1185,8 +1185,8 @@ zte_g100_check_layout() {
 	k="$(find_mtd_index kernel)"
 	u="$(find_mtd_index ubi)"
 	kind="$(zte_g100_layout_kind "$k" "$u")" || {
-		# G100-01: kernel1 + ubi (no "kernel" partition)
-		k="$(find_mtd_index kernel1)"
+		# G100-01: ubiconcat0 + ubi (mtd-concat, no "kernel" partition)
+		k="$(find_mtd_index ubiconcat0)"
 		u="$(find_mtd_index ubi)"
 		kind="$(zte_g100_layout_kind "$k" "$u")" || return 1
 	}
@@ -1205,9 +1205,9 @@ zte_g100_check_layout() {
 		ZTE_G100_UMTD="$ZTE_G100_IDX"
 		;;
 	01)
-		zte_g100_check_part kernel1 0x4000000 0x1700000 || return 1
+		zte_g100_check_part ubiconcat0 0x4000000 0x1700000 || return 1
 		ZTE_G100_KMTD="$ZTE_G100_IDX"
-		zte_g100_check_part ubi 0x16500000 0x9700000 || return 1
+		zte_g100_check_part ubi 0xa500000 0x0 || return 1
 		ZTE_G100_UMTD="$ZTE_G100_IDX"
 		;;
 	esac
@@ -1572,14 +1572,14 @@ platform_check_image() {
 			zte_sr1010_max_check_image "$1"
 			;;
 		*)
-			k1="$(find_mtd_index kernel1)"
+			k1="$(find_mtd_index ubiconcat0)"
 			ubi="$(find_mtd_index ubi)"
 			rfs="$(find_mtd_index rootfs)"
 			rdata="$(find_mtd_index rootfs_data)"
-			# G100-01: kernel1 + ubi (no "kernel" partition)
+			# G100-01: ubiconcat0 + ubi (mtd-concat, no "kernel" partition)
 			if [ -n "$k1" ] && [ -n "$ubi" ]; then
 				if ! zte_mtd_is_writeable "$k1"; then
-					v "flash upgrade disabled: kernel1 (mtd${k1}) is read-only"
+					v "flash upgrade disabled: ubiconcat0 (mtd${k1}) is read-only"
 					return 1
 				fi
 				zte_g100_check_image "$1" || return 74
@@ -1678,14 +1678,14 @@ platform_do_upgrade() {
 			zte_sr1010_max_do_upgrade "$1"
 			;;
 		*)
-			k1="$(find_mtd_index kernel1)"
+			k1="$(find_mtd_index ubiconcat0)"
 			ubi="$(find_mtd_index ubi)"
 			rfs="$(find_mtd_index rootfs)"
 			rdata="$(find_mtd_index rootfs_data)"
-			# G100-01: kernel1 + ubi (no "kernel" partition)
+			# G100-01: ubiconcat0 + ubi (mtd-concat, no "kernel" partition)
 			if [ -n "$k1" ] && [ -n "$ubi" ]; then
 				if ! zte_mtd_is_writeable "$k1"; then
-					v "flash upgrade disabled: kernel1 (mtd${k1}) is read-only"
+					v "flash upgrade disabled: ubiconcat0 (mtd${k1}) is read-only"
 					return 1
 				fi
 				zte_g100_do_upgrade "$1"

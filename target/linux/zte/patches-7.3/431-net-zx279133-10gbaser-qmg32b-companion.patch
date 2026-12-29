@@ -4,6 +4,8 @@ Subject: [PATCH] net: zte: add DT-gated 10GBASE-R, QMG 32B early partition, and 
 Add clean DT-gated support on mcode_intel.bin for:
 - Primary XMAC0 10GBASE-R with explicit XPCS LPOWER toggle and UNI SerDes
   restart around XMAC reset for companion ports.
+- 10GBASE-R is always advertised in supported_interfaces so a board that
+  binds an "sfp" phandle can switch the lane to it at runtime.
 - QMG 32-byte extended WOE descriptor early partition gated by
   `zte,woe-ext-desc-32b`.
 - Companion switch 4-byte 0x0703 tagging, SSCH port-4 2.2 Gb/s pacing,
@@ -92,19 +94,17 @@ Boards without these DT properties see zero behavioral or ERAM/PPU change.
  	for (i = 0; i < ARRAY_SIZE(eth->phys_ports); i++)
  		zx279133_netdev_stats_init(&eth->phys_ports[i].stats);
  	zx279133_netdev_stats_init(&eth->pon_stats);
-@@ -1905,6 +1912,11 @@
+@@ -1905,6 +1912,9 @@
  	eth->phylink_config.mac_capabilities =
  		MAC_2500FD | MAC_1000FD |
  		MAC_100 | MAC_10;
-+	if (eth->host_interface == PHY_INTERFACE_MODE_10GBASER) {
-+		eth->phylink_config.mac_capabilities |= MAC_10000FD;
-+		__set_bit(PHY_INTERFACE_MODE_10GBASER,
-+			  eth->phylink_config.supported_interfaces);
-+	}
++	eth->phylink_config.mac_capabilities |= MAC_10000FD;
++	__set_bit(PHY_INTERFACE_MODE_10GBASER,
++		  eth->phylink_config.supported_interfaces);
  	__set_bit(PHY_INTERFACE_MODE_2500BASEX,
  		  eth->phylink_config.supported_interfaces);
  	__set_bit(PHY_INTERFACE_MODE_SGMII,
-@@ -1997,9 +2009,13 @@
+@@ -1997,9 +2007,13 @@
  	ndev->vlan_features |= NETIF_F_RXCSUM;
  	ndev->hw_features |= NETIF_F_RXHASH;
  	ndev->features |= NETIF_F_RXHASH;
@@ -121,7 +121,7 @@ Boards without these DT properties see zero behavioral or ERAM/PPU change.
  	ndev->min_mtu = ETH_MIN_MTU;
  	ndev->max_mtu = ZX279133_MAX_MTU;
  	ret = of_get_ethdev_address(dev->of_node, ndev);
-@@ -2167,6 +2183,11 @@
+@@ -2167,6 +2181,11 @@
  		return dev_err_probe(dev, ret,
  				     "failed to populate LAN child devices\n");
  

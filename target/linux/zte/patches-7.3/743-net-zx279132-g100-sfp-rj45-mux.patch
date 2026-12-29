@@ -1,0 +1,115 @@
+From: ZWRT Maintainers <maintainers@zwrt.local>
+Subject: [PATCH] net: zx279132: G100-01 SFP/RJ45 mux SEL follows module presence
+
+The TI HD3SS3212 2:1 SerDes mux on Uni-SerDes Lane 1 of the ZTE G100
+selects between the front SFP cage and the on-board RTL8221B 2.5G
+RJ45 PHY.  phylink drives the lane selection itself once the cage is
+described by an "sfp" phandle, but the mux SEL line (gpio1.14) still
+has to follow module presence:
+
+  - module present: SEL=HIGH, Uni-SerDes Lane 1 -> SFP cage
+  - module absent:  SEL=LOW,  Uni-SerDes Lane 1 -> RTL8221B (2.5G RJ45)
+
+The driver takes the optional mux-sel-gpios and sfp-detect-gpios from
+the DTS, sets SEL from the detected state at probe, and re-samples the
+mod-def0 line every two seconds while the WAN netdev is up.
+sfp-detect-gpios is GPIO_ACTIVE_LOW, so gpiod_get_value() already
+returns 1 for an inserted module.
+
+Boards without these two properties see zero change.
+
+---
+--- a/drivers/net/ethernet/zte/zx279133.h
++++ b/drivers/net/ethernet/zte/zx279133.h
+@@ -8,4 +8,5 @@
+ #include <linux/dma-mapping.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/hashtable.h>
+ #include <linux/interrupt.h>
+ #include <linux/mdio.h>
+@@ -1499,4 +1500,8 @@
+ 	bool sfp_optional;
++	struct gpio_desc *mux_sel_gpio;
++	struct gpio_desc *sfp_detect_gpio;
++	bool sfp_present;
++	struct delayed_work sfp_mux_work;
+ 	bool np_reset_prepared;
+ 	bool greg_prepared;
+ 	bool dma_prepared;
+--- a/drivers/net/ethernet/zte/zx279133-main.c
++++ b/drivers/net/ethernet/zte/zx279133-main.c
+@@ -3369,7 +3369,24 @@
+ 	ret = devm_add_action_or_reset(dev, zx279133_phylink_destroy,
+ 				       eth->phylink);
+ 	if (ret)
+ 		return ret;
++	eth->mux_sel_gpio = devm_gpiod_get_optional(dev, "mux-sel",
++						    GPIOD_OUT_LOW);
++	if (IS_ERR(eth->mux_sel_gpio))
++		return dev_err_probe(dev, PTR_ERR(eth->mux_sel_gpio),
++				     "failed to get mux-sel gpio\n");
++	eth->sfp_detect_gpio = devm_gpiod_get_optional(dev, "sfp-detect",
++						       GPIOD_IN);
++	if (IS_ERR(eth->sfp_detect_gpio))
++		return dev_err_probe(dev, PTR_ERR(eth->sfp_detect_gpio),
++				     "failed to get sfp-detect gpio\n");
++	if (eth->sfp_detect_gpio && eth->mux_sel_gpio) {
++		eth->sfp_present = gpiod_get_value(eth->sfp_detect_gpio);
++		gpiod_set_value(eth->mux_sel_gpio, eth->sfp_present ? 1 : 0);
++		dev_info(dev, "SFP %s at probe, mux SEL=%d\n",
++			 eth->sfp_present ? "present" : "absent",
++			 eth->sfp_present);
++	}
+ 	ret = zx279133_flow_offload_init(eth);
+ 	if (ret)
+ 		return ret;
+--- a/drivers/net/ethernet/zte/zx279133-netdev.c
++++ b/drivers/net/ethernet/zte/zx279133-netdev.c
+@@ -3805,6 +3805,26 @@
+ 	zx279133_idm_rx_release(eth);
+ }
+ 
++static void zx279133_sfp_mux_poll(struct work_struct *work)
++{
++	struct zx279133_eth *eth = container_of(to_delayed_work(work),
++						struct zx279133_eth,
++						sfp_mux_work);
++	bool present;
++
++	if (!(READ_ONCE(eth->datapath_users) & ZX279133_DATAPATH_USER_WAN))
++		return;
++
++	present = gpiod_get_value(eth->sfp_detect_gpio);
++	if (present != eth->sfp_present) {
++		eth->sfp_present = present;
++		gpiod_set_value(eth->mux_sel_gpio, present ? 1 : 0);
++		dev_info(eth->dev, "SFP %s, mux SEL=%d\n",
++			 present ? "inserted" : "removed", present);
++	}
++	schedule_delayed_work(&eth->sfp_mux_work, 2 * HZ);
++}
++
+ static int zx279133_open(struct net_device *ndev)
+ {
+ 	struct zx279133_eth *eth = netdev_priv(ndev);
+@@ -3851,5 +3871,7 @@
+ 	phylink_start(eth->phylink);
++	if (eth->sfp_detect_gpio)
++		schedule_delayed_work(&eth->sfp_mux_work, 2 * HZ);
+ 	if (!READ_ONCE(eth->rx_running))
+ 		zx279133_shared_rx_start(eth);
+ 	eth->datapath_users |= ZX279133_DATAPATH_USER_WAN;
+ 	netif_tx_start_all_queues(ndev);
+@@ -3921,6 +3943,12 @@
+ 	bool tx_quiesced;
+ 
+ 	mutex_lock(&eth->datapath_lock);
++	if (eth->sfp_detect_gpio) {
++		cancel_delayed_work_sync(&eth->sfp_mux_work);
++		if (eth->mux_sel_gpio)
++			gpiod_set_value(eth->mux_sel_gpio, 0);
++		eth->sfp_present = false;
++	}
+ 	phylink_stop(eth->phylink);
+ 	phylink_disconnect_phy(eth->phylink);
+ 	eth->datapath_users &= ~ZX279133_DATAPATH_USER_WAN;

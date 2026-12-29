@@ -569,7 +569,7 @@ zero behavioral impact on ZX279133; Wi-Fi/PCIe/WOE/PON/offload untouched):
  		writel(gate & ~BIT(4), eth->base + 0x00b8);
 --- a/drivers/net/ethernet/zte/zx279133-main.c
 +++ b/drivers/net/ethernet/zte/zx279133-main.c
-@@ -1924,9 +1924,13 @@
+@@ -1922,9 +1922,13 @@
  	}
  	__set_bit(PHY_INTERFACE_MODE_2500BASEX,
  		  eth->phylink_config.supported_interfaces);
@@ -583,7 +583,7 @@ zero behavioral impact on ZX279133; Wi-Fi/PCIe/WOE/PON/offload untouched):
  		  eth->phylink_config.lpi_interfaces);
  	__set_bit(PHY_INTERFACE_MODE_SGMII,
  		  eth->phylink_config.lpi_interfaces);
-@@ -1998,8 +2002,8 @@
+@@ -1996,8 +2000,8 @@
  	ndev->netdev_ops = &zx279133_netdev_ops;
  	ndev->ethtool_ops = &zx279133_ethtool_ops;
  	ndev->priv_flags |= IFF_LIVE_ADDR_CHANGE;

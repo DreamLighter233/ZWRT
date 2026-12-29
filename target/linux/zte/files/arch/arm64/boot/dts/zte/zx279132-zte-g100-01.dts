@@ -158,8 +158,9 @@
 
 	/*
 	 * Front SFP cage sharing Uni-SerDes Lane 1 / XMAC1 with RTL8221B via
-	 * TI HD3SS3212 (OEn=gpio1.13, SEL=gpio1.14). Currently unreachable:
-	 * the SEL hog pins the mux to the RJ45 path (RTL8221B-first).
+	 * TI HD3SS3212 (OEn=gpio1.13, SEL=gpio1.14). The driver polls mod-def0
+	 * (gpio1.11) and toggles SEL at runtime: SFP present → SEL=HIGH (10GBASE-R),
+	 * SFP absent → SEL=LOW (RTL8221B 2.5G RJ45).
 	 * NOTE: OEM PON_TX_SD_SFP (GPIO 55 = gpio3.7) conflicts with &spifc
 	 * pins 52..57 and MUST NOT be bound here.
 	 */
@@ -214,9 +215,11 @@
 };
 
 /*
- * RTL8221B-first configuration on XMAC1 / XPCS1 / Uni-SerDes Lane 1:
- * HD3SS3212 SEL=LOW routes Lane 1 to the RTL8221B 2.5G PHY (RJ45).
- * (SFP cage unreachable until a runtime mux toggle is implemented.)
+ * SFP + 2.5G RJ45 combo on XMAC1 / XPCS1 / Uni-SerDes Lane 1:
+ *  - "sfp" lets phylink follow module insert/remove and switch the lane
+ *    between 10GBASE-R (cage) and the RTL8221B (2500BASE-X) by itself.
+ *  - mux-sel-gpios drives the HD3SS3212 SEL line so the lane actually
+ *    reaches the selected destination (SFP present = SEL HIGH).
  */
 &nppt {
 	/* 2.5G shared uplink keeps netdev "lan5" and defaults to UCI wan via zte,default-wan. */
@@ -224,6 +227,10 @@
 	zte,default-wan;
 	phy-handle = <&rtl8221b>;
 	phy-mode = "internal";
+	sfp = <&sfp_port>;
+	/* Runtime SFP/RJ45 mux control (TI HD3SS3212 on Uni-SerDes Lane 1). */
+	mux-sel-gpios = <&gpio1 14 GPIO_ACTIVE_HIGH>;
+	sfp-detect-gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
 };
 
 /*
@@ -268,19 +275,6 @@
 		gpios = <13 GPIO_ACTIVE_HIGH>;
 		output-low;
 		line-name = "bi-switch-en";
-	};
-
-	/*
-	 * BI_SWITCH_SEL (GPIO 30 = gpio1.14): TI HD3SS3212 2:1 SerDes mux on
-	 * Uni-SerDes Lane 1 (LOW = RTL8221B RJ45 2.5G, HIGH = SFP cage).
-	 * RTL8221B-first: hog pins SEL low so the RJ45 uplink works out of
-	 * the box; the SFP cage is unreachable until a runtime toggle exists.
-	 */
-	bi-switch-sel-hog {
-		gpio-hog;
-		gpios = <14 GPIO_ACTIVE_HIGH>;
-		output-low;
-		line-name = "bi-switch-sel";
 	};
 };
 

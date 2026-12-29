@@ -435,19 +435,21 @@
  *  - ubiconcat0:  64 MiB @ 0x01700000 (kernel FIT at start)
  *  - ubiconcat1: 357 MiB @ 0x09700000
  */
-ubi-concat {
-	compatible = "mtd-concat";
-	devices = <&ubiconcat0 &ubiconcat1>;
+/ {
+	ubi-concat {
+		compatible = "mtd-concat";
+		devices = <&ubiconcat0 &ubiconcat1>;
 
-	partitions {
-		compatible = "fixed-partitions";
-		#address-cells = <1>;
-		#size-cells = <1>;
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
 
-		partition@0 {
-			compatible = "linux,ubi";
-			label = "ubi";
-			reg = <0x00000000 0x0a500000>;
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0a500000>;
+			};
 		};
 	};
 };

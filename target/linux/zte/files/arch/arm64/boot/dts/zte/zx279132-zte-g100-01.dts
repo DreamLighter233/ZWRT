@@ -158,7 +158,8 @@
 
 	/*
 	 * Front SFP cage sharing Uni-SerDes Lane 1 / XMAC1 with RTL8221B via
-	 * TI HD3SS3212 (OEn=gpio1.13, SEL=gpio1.14).
+	 * TI HD3SS3212 (OEn=gpio1.13, SEL=gpio1.14). Currently unreachable:
+	 * the SEL hog pins the mux to the RJ45 path (RTL8221B-first).
 	 * NOTE: OEM PON_TX_SD_SFP (GPIO 55 = gpio3.7) conflicts with &spifc
 	 * pins 52..57 and MUST NOT be bound here.
 	 */
@@ -213,17 +214,16 @@
 };
 
 /*
- * SFP-first configuration on XMAC1 / XPCS1 / Uni-SerDes Lane 1:
- * HD3SS3212 SEL=HIGH routes Lane 1 straight to the SFP cage (sfp_port).
+ * RTL8221B-first configuration on XMAC1 / XPCS1 / Uni-SerDes Lane 1:
+ * HD3SS3212 SEL=LOW routes Lane 1 to the RTL8221B 2.5G PHY (RJ45).
+ * (SFP cage unreachable until a runtime mux toggle is implemented.)
  */
 &nppt {
-	/* SFP / 2.5G shared uplink keeps netdev "lan5" and defaults to UCI wan via zte,default-wan. */
+	/* 2.5G shared uplink keeps netdev "lan5" and defaults to UCI wan via zte,default-wan. */
 	label = "lan5";
 	zte,default-wan;
-	phy-mode = "10gbase-r";
-	managed = "in-band-status";
-	sfp = <&sfp_port>;
-	zte,sfp-optional;
+	phy-handle = <&rtl8221b>;
+	phy-mode = "internal";
 };
 
 /*
@@ -272,13 +272,14 @@
 
 	/*
 	 * BI_SWITCH_SEL (GPIO 30 = gpio1.14): TI HD3SS3212 2:1 SerDes mux on
-	 * Uni-SerDes Lane 1 (LOW = RTL8221B, HIGH = SFP cage; verified live
-	 * with 10G peer switch link-up/down).
+	 * Uni-SerDes Lane 1 (LOW = RTL8221B RJ45 2.5G, HIGH = SFP cage).
+	 * RTL8221B-first: hog pins SEL low so the RJ45 uplink works out of
+	 * the box; the SFP cage is unreachable until a runtime toggle exists.
 	 */
 	bi-switch-sel-hog {
 		gpio-hog;
 		gpios = <14 GPIO_ACTIVE_HIGH>;
-		output-high;
+		output-low;
 		line-name = "bi-switch-sel";
 	};
 };

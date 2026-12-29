@@ -9,7 +9,8 @@
 #    (64M @ 0x05700000, OEM rollback) kept RO; 4M RO BBT.
 #  - 4x 1GbE RJ45 (lan1..lan4 on internal GE PHYs 0xa..0xd, SMAC2/3/0/1 matching
 #    silkscreen LAN1..LAN4) + 10G/2.5G/1G SFP WAN (XMAC1/XPCS1/Uni-SerDes1 via
-#    HD3SS3212 mux SEL=HIGH; shared lane with RTL8221B MDIO0 C45 PHY 1).
+#    HD3SS3212 mux SEL=LOW (RTL8221B-first; SFP cage unreachable until a
+#    runtime toggle is implemented); shared lane with RTL8221B MDIO0 C45 PHY 1).
 #  - Upstream 10G XG-PON1 / Combo PON (Semtech GN28L96 on V1.0, GN28L95 on V1.1)
 #    on hardware I2C0 (p0-7/p0-8) and dual USB 3.0 xHCI.
 #  - No Wi-Fi hardware: wireless rails and the wlan button are omitted.
